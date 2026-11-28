@@ -36,10 +36,10 @@
 </script>
     
     <!-- 1. Estilos Base, Variáveis Globais e Estrutura Principal (Core) -->
-<link rel="stylesheet" href="ed_juris-core.css?v=2.0.2">
+<link rel="stylesheet" href="ed_juris-core.css?v=2.1.0">
 
 <!-- 2. Ferramentas Globais, PDF, Áudio e Modais (Ferramentas de Entrada) -->
-<link rel="stylesheet" href="ed_juris-reader-tools.css?v=3.0.6">
+<link rel="stylesheet" href="ed_juris-reader-tools.css?v=3.1.0">
 
 <!-- 3. Fichário, Timeline, Fases Metodológicas e Acervo (Síntese e Saída) -->
 <link rel="stylesheet" href="ed_juris-timeline-cards.css?v=3.2.2">
@@ -117,6 +117,16 @@
         </symbol>
         <symbol id="icon-quick-report" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect><path d="M13 11l-2 4h4l-2 4"></path>
+        </symbol>
+        <symbol id="icon-pecas-gerais" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+            <polyline points="2 17 12 22 22 17"></polyline>
+            <polyline points="2 12 12 17 22 12"></polyline>
+        </symbol>
+        <symbol id="icon-pangea-gab" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+            <path d="M12 2v7l2.5-1.5L17 9V2"></path>
         </symbol>
     </svg>
 
@@ -303,7 +313,7 @@
                     </svg>
                 </button>
 
-                <button class="icon-btn" id="btn-exportar-topico" onclick="ExportManager.abrirPainelExportacao()" title="Exportação Avançada para IA" style="display: none;">
+                <button class="icon-btn" id="btn-exportar-topico" onclick="abrirHubExportacaoContextual()" title="Exportação Avançada para IA" style="display: none;">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line>
                     </svg>
@@ -337,6 +347,10 @@
                 
                 <button class="icon-btn" id="btn-juris-prompts" onclick="PromptUIController.abrirModal()" title="Juris Prompts (Gestor de Modelos de IA)">
                     <svg viewBox="0 0 24 24"><use href="#icon-robot"></use></svg>
+                </button>
+
+                <button class="icon-btn" id="btn-pangea-gab" onclick="window.PangeaGabController?.abrirModal()" title="PangeaGAB (Modelos do Gabinete)" disabled>
+                    <svg viewBox="0 0 24 24"><use href="#icon-pangea-gab"></use></svg>
                 </button>
                 
             </div>
@@ -558,36 +572,41 @@
     <script>
         (async function AppBootstrapper() {
             try {
-                const APP_VERSION = '3.2.4'; // Incremente esta única constante a cada deploy do módulo ED
+                const APP_VERSION = '3.4.0'; // Incrementado para cache-busting atômico do módulo ED (Busca IA PangeaGAB)
                 const SHARED_TOOLS_VERSIONS = {
                     relatorio: '1.0.0', // Versionamento independente de ../ferramentas/juris-relatorio.*
-                    prompts:   '2.2.0'  // Mantém a mesma URL entre módulos para reaproveitar cache HTTP
+                    prompts:   '2.2.0', // Mantém a mesma URL entre módulos para reaproveitar cache HTTP
+                    pangea:    '2.3.0'  // Mantém a mesma URL entre módulos (RO/AI/ED) para reaproveitar cache HTTP
                 };
                 const withVersion = (path, version) => `${path.split('?')[0]}?v=${version}`;
 
-                // PASSO 1: Injeção Idempotente de Templates e Módulos (Assets de ED e Ferramentas Compartilhadas)
+                // PASSO 1: Injeção Idempotente de Templates e Módulos (Assets de ED e Ferramentas Compartilhadas com isolamento de falhas)
                 const assets = [
-                    { html: 'ed_modais.html', js: null, id: 'modal-gerador-contexto', version: APP_VERSION },
-                    { html: '../ferramentas/juris-relatorio.template.html', js: '../ferramentas/juris-relatorio.js', id: 'modal-juris-relatorio', version: SHARED_TOOLS_VERSIONS.relatorio },
-                    { html: '../ferramentas/juris-prompts.template.html',   js: '../ferramentas/juris-prompts.js',   id: 'modal-juris-prompts',   version: SHARED_TOOLS_VERSIONS.prompts }
+                    { html: 'ed_modais.html', js: null, id: 'modal-gerador-contexto', version: APP_VERSION, required: true },
+                    { html: '../ferramentas/juris-relatorio.template.html', js: '../ferramentas/juris-relatorio.js', id: 'modal-juris-relatorio', version: SHARED_TOOLS_VERSIONS.relatorio, required: false },
+                    { html: '../ferramentas/juris-prompts.template.html',   js: '../ferramentas/juris-prompts.js',   id: 'modal-juris-prompts',   version: SHARED_TOOLS_VERSIONS.prompts,   required: false },
+                    { html: '../ferramentas/juris-pangea.template.html',    js: '../ferramentas/juris-pangea.js',    id: 'modal-pangea-gab',      version: SHARED_TOOLS_VERSIONS.pangea,    required: false }
                 ];
 
                 for (const asset of assets) {
-                    if (!document.getElementById(asset.id)) {
-                        const res = await fetch(withVersion(asset.html, asset.version));
-                        if (res.ok) {
-                            const htmlText = await res.text();
-                            document.getElementById('modais-dinamicos-container').insertAdjacentHTML('beforeend', htmlText);
-                            if (asset.js) await import(withVersion(asset.js, asset.version));
-                        } else if (asset.html === 'ed_modais.html') {
-                            throw new Error(`Falha no fetch do ed_modais.html (Status: ${res.status})`);
-                        }
+                    if (document.getElementById(asset.id)) continue;
+                    try {
+                        const htmlUrl = withVersion(asset.html, asset.version);
+                        const res = await fetch(htmlUrl);
+                        if (!res.ok) throw new Error(`Status HTTP ${res.status} em ${htmlUrl}`);
+                        const htmlText = await res.text();
+                        document.getElementById('modais-dinamicos-container').insertAdjacentHTML('beforeend', htmlText);
+                        if (asset.js) await import(withVersion(asset.js, asset.version));
+                    } catch (assetErr) {
+                        if (asset.required) throw assetErr;
+                        console.warn(`⚠️ Ferramenta opcional indisponível (${asset.id}):`, assetErr);
                     }
                 }
 
                 // PASSO 2: Fila ordenada de scripts locais do módulo ED (versionamento atômico único)
                 const scriptsParaCarregar = [
                     "js/ed_store.js",
+                    "js/ed_pecas-service.js",
                     "js/ed_backup-manager.js",
                     "js/ed_thesis-guard.js",
                     "js/ed_topics-manager.js",
@@ -595,6 +614,7 @@
                     "js/ed_balanca-manager.js",
                     "js/ed_contrato-manager.js",
                     "js/ed_interaction-tools.js",
+                    "js/ed_general-pins-manager.js",
                     "js/ed_audio-manager.js",
                     "js/ed_annotation-actions.js",
                     "js/ed_juris-editor.js",
@@ -616,6 +636,34 @@
                         script.onerror = () => reject(new Error(`O arquivo não foi encontrado ou foi bloqueado: ${src}`));
                         document.body.appendChild(script);
                     });
+                }
+
+                // PASSO 2.1: Asserção de contratos públicos entre módulos (Fail-Fast não-bloqueante)
+                const CONTRATOS_CRITICOS = [
+                    'JurisPecas.gerarChaveComposta',
+                    'JurisPecas.normalizarChave',
+                    'JurisPecas.agruparPares',
+                    'JurisPecas.obterMarcosEfetivos',
+                    'GeneralPinsManager.getMarcos',
+                    'GeneralPinsManager.contarVinculos',
+                    'PdfEngine.carregarPDF',
+                    'PdfEngine.sincronizarHighlightsGerais',
+                    'JurisUtils.sanitizarParaIA',
+                    'TopicsManager.obterResumoTopicoAtivo',
+                    'TopicsManager.obterContextoParaBuscaIA',
+                    'AIRecommendationManager.rankearCatalogoPorContexto'
+                ];
+
+                const contratosAusentes = CONTRATOS_CRITICOS.filter((caminho) => {
+                    const [modulo, metodo] = caminho.split('.');
+                    return !window[modulo] || typeof window[modulo][metodo] !== 'function';
+                });
+
+                if (contratosAusentes.length > 0) {
+                    console.error(
+                        '🚨 [Juris Bootstrapper] Quebra de contrato detectada entre módulos ED:',
+                        contratosAusentes
+                    );
                 }
 
                 // PASSO 3: Disparo de Gatilho de Inicialização (Vital para reviver o Menu)
