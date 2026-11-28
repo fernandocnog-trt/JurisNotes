@@ -36,10 +36,10 @@
 </script>
     
     <!-- 1. Estilos Base, Variáveis Globais e Estrutura Principal (Core) -->
-<link rel="stylesheet" href="ai_juris-core.css?v=2.0.2">
+<link rel="stylesheet" href="ai_juris-core.css?v=2.0.3">
 
 <!-- 2. Ferramentas Globais, PDF, Áudio e Modais (Ferramentas de Entrada) -->
-<link rel="stylesheet" href="ai_juris-reader-tools.css?v=3.0.4">
+<link rel="stylesheet" href="ai_juris-reader-tools.css?v=3.1.0">
 
 <!-- 3. Fichário, Timeline, Fases Metodológicas e Acervo (Síntese e Saída) -->
 <link rel="stylesheet" href="ai_juris-timeline-cards.css?v=3.2.0">
@@ -93,6 +93,16 @@
         </symbol>
         <symbol id="icon-quick-report" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect><path d="M13 11l-2 4h4l-2 4"></path>
+        </symbol>
+        <symbol id="icon-pecas-gerais" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+            <polyline points="2 17 12 22 22 17"></polyline>
+            <polyline points="2 12 12 17 22 12"></polyline>
+        </symbol>
+        <symbol id="icon-pangea-gab" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+            <path d="M12 2v7l2.5-1.5L17 9V2"></path>
         </symbol>
     </svg>
 
@@ -248,7 +258,7 @@
                     </svg>
                 </button>
 
-                <button class="icon-btn" id="btn-exportar-topico" onclick="ExportManager.abrirPainelExportacao()" title="Exportação Avançada para IA" style="display: none;">
+                <button class="icon-btn" id="btn-exportar-topico" onclick="abrirHubExportacaoContextual()" title="Exportação Avançada para IA" style="display: none;">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line>
                     </svg>
@@ -282,6 +292,10 @@
                 
                 <button class="icon-btn" id="btn-juris-prompts" onclick="PromptUIController.abrirModal()" title="Juris Prompts (Gestor de Modelos de IA)">
                     <svg viewBox="0 0 24 24"><use href="#icon-robot"></use></svg>
+                </button>
+
+                <button class="icon-btn" id="btn-pangea-gab" onclick="window.PangeaGabController?.abrirModal()" title="PangeaGAB (Modelos do Gabinete)" disabled>
+                    <svg viewBox="0 0 24 24"><use href="#icon-pangea-gab"></use></svg>
                 </button>
                 
             </div>
@@ -503,46 +517,50 @@
     <script>
         (async function AppBootstrapper() {
             try {
-                // PASSO 1: Injeção Idempotente de Templates e Módulos (Assets de AI e Globais)
+                // PASSO 1: Injeção Idempotente de Templates e Módulos (Assets de AI e Globais com isolamento de falhas)
                 const assets = [
-                    { html: 'ai_modais.html', js: null, id: 'modal-gerador-contexto' },
+                    { html: 'ai_modais.html', js: null, id: 'modal-gerador-contexto', required: true },
                     // ATENÇÃO: Uso de '../' para voltar à raiz a partir da pasta do módulo AI
-                    { html: '../ferramentas/juris-relatorio.template.html', js: '../ferramentas/juris-relatorio.js', id: 'modal-juris-relatorio' },
-                    { html: '../ferramentas/juris-prompts.template.html?v=2.2.0', js: '../ferramentas/juris-prompts.js?v=2.2.0', id: 'modal-juris-prompts' }
+                    { html: '../ferramentas/juris-relatorio.template.html', js: '../ferramentas/juris-relatorio.js', id: 'modal-juris-relatorio', required: false },
+                    { html: '../ferramentas/juris-prompts.template.html?v=2.2.0', js: '../ferramentas/juris-prompts.js?v=2.2.0', id: 'modal-juris-prompts', required: false },
+                    { html: '../ferramentas/juris-pangea.template.html?v=2.2.0', js: '../ferramentas/juris-pangea.js?v=2.2.1', id: 'modal-pangea-gab', required: false }
                 ];
 
                 for (const asset of assets) {
-                    if (!document.getElementById(asset.id)) {
+                    if (document.getElementById(asset.id)) continue;
+                    try {
                         const res = await fetch(asset.html);
-                        if (res.ok) {
-                            const htmlText = await res.text();
-                            document.getElementById('modais-dinamicos-container').insertAdjacentHTML('beforeend', htmlText);
-                            if (asset.js) await import(asset.js);
-                        } else if (asset.html === 'ai_modais.html') {
-                            throw new Error(`Falha no fetch do ai_modais.html (Status: ${res.status})`);
-                        }
+                        if (!res.ok) throw new Error(`Status HTTP ${res.status} em ${asset.html}`);
+                        const htmlText = await res.text();
+                        document.getElementById('modais-dinamicos-container').insertAdjacentHTML('beforeend', htmlText);
+                        if (asset.js) await import(asset.js);
+                    } catch (assetErr) {
+                        if (asset.required) throw assetErr;
+                        console.warn(`⚠️ Ferramenta opcional indisponível (${asset.id}):`, assetErr);
                     }
                 }
                 
                 // PASSO 2: Fila ordenada de scripts locais da aplicação AI
                 const scriptsParaCarregar = [
                     "js/ai_store.js",
-                    "js/ai_backup-manager.js",
+                    "js/ai_pecas-service.js?v=1.0.0",
+                    "js/ai_backup-manager.js?v=1.1.0",
                     "js/ai_thesis-guard.js",
                     "js/ai_document-views.js",
-                    "js/ai_topics-manager.js",
+                    "js/ai_topics-manager.js?v=1.1.0",
                     "js/ai_balanca-manager.js",
-                    "js/ai_interaction-tools.js?v=1.1.1",
+                    "js/ai_interaction-tools.js?v=1.2.0",
+                    "js/ai_general-pins-manager.js?v=1.1.0",
                     "js/ai_audio-manager.js",
                     "js/ai_juris-editor.js",
-                    "js/ai_annotation-actions.js",
-                    "js/ai_export-manager.js",
-                    "js/ai_pdf-engine.js?v=1.1.0",
+                    "js/ai_annotation-actions.js?v=1.1.0",
+                    "js/ai_export-manager.js?v=1.1.0",
+                    "js/ai_pdf-engine.js?v=1.2.0",
                     "js/ai_pje-parser.js",
                     "js/ai_text-capture-manager.js?v=1.0.1",
-                    "js/ai_app-core.js?v=1.2.0",
+                    "js/ai_app-core.js?v=1.4.0",
                     "js/ai_acervo-controller.js",
-                    "js/ai_recommendation-service.js"
+                    "js/ai_recommendation-service.js?v=1.1.0"
                 ];
 
                 for (const src of scriptsParaCarregar) {
