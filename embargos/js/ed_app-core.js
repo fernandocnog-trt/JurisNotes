@@ -423,7 +423,7 @@ window.toggleLoginMenu = function(event) {
    ================================================ */
 window.ShortcutManager = (function() {
     let state = { 
-        fav1: null, fav2: null, fav3: null, 
+        fav1: null, fav2: null,
         embargosAutora: null, embargosReu: null, embargosReu2: null, acordao: null 
     };
     let currentEditingType = null;
@@ -431,7 +431,7 @@ window.ShortcutManager = (function() {
     let hoveredType = null; 
     
     const originalIcons = {};
-    const baseOrder = ['fav3', 'fav2', 'fav1', 'embargosAutora', 'embargosReu', 'embargosReu2', 'acordao'];
+    const baseOrder = ['fav2', 'fav1', 'embargosAutora', 'embargosReu', 'embargosReu2', 'acordao'];
     const ICON_KEYS  = ['star', 'search', 'cash', 'chat', 'clock', 'sun'];
     const COLOR_KEYS = ['fuchsia', 'purple', 'teal', 'orange', 'cyan'];
     
@@ -439,12 +439,12 @@ window.ShortcutManager = (function() {
     const safeColor = c => COLOR_KEYS.includes(c) ? c : 'fuchsia';
 
     const baseColors = { 
-        fav1: 'is-active-fav1', fav2: 'is-active-fav2', fav3: 'is-active-fav3', 
+        fav1: 'is-active-fav1', fav2: 'is-active-fav2',
         embargosAutora: 'is-active-alvo-autora', embargosReu: 'is-active-alvo-re', 
         embargosReu2: 'is-active-alvo-re2', acordao: 'is-active-acordao' 
     };
     const baseRotulos = { 
-        fav1: 'Favorito 1 (Ouro)', fav2: 'Favorito 2 (Fúcsia)', fav3: 'Favorito 3 (Pastel)', 
+        fav1: 'Favorito 1', fav2: 'Favorito 2',
         embargosAutora: 'Embargos (Autora)', embargosReu: 'Embargos (Ré 1)', 
         embargosReu2: 'Embargos (Ré 2)', acordao: 'Acórdão Embargado' 
     };
@@ -462,7 +462,7 @@ window.ShortcutManager = (function() {
     
     function getTypeFromFabId(id) {
         const map = {
-            'fab-fav1': 'fav1', 'fab-fav2': 'fav2', 'fab-fav3': 'fav3',
+            'fab-fav1': 'fav1', 'fab-fav2': 'fav2',
             'fab-embargos-autora': 'embargosAutora', 'fab-embargos-reu': 'embargosReu',
             'fab-embargos-reu2': 'embargosReu2', 'fab-acordao': 'acordao'
         };
@@ -499,6 +499,12 @@ window.ShortcutManager = (function() {
     async function _commitShortcut(type, payload) {
         state[type] = payload;
         updateUI();
+        if (
+            window.PecaContextManager &&
+            Object.values(PecaContextManager.POLO_EMBARGOS_PARA_ATALHO || {}).includes(type)
+        ) {
+            PecaContextManager.reconciliarEmbargosComAlfinete({ preencherAtalhos: false });
+        }
         const msg = !payload ? 'Atalho revertido para o padrão.' : `Atalho configurado para fl. ${payload.page}!`;
         exibirToast(msg, 'sucesso');
         if (typeof salvarBackupAutomatico === 'function') await salvarBackupAutomatico();
@@ -507,7 +513,7 @@ window.ShortcutManager = (function() {
     function _buildTooltipText(type, rotulo, page, isEmpty, isCustom) {
         const prefix = isCustom ? '' : '⭐ ';
         let tooltip = isEmpty ? `${prefix}${rotulo} — sem página` : `${prefix}${rotulo} (fl. ${page})`;
-        if (['fav1', 'fav2', 'fav3'].includes(type)) {
+        if (['fav1', 'fav2'].includes(type)) {
             tooltip += isEmpty ? `\n[Ctrl+Clique] Capturar página\n[Botão direito] Customizar` : `\n[Shift+Clique] Editar\n[Botão direito] Customizar`;
         }
         return tooltip;
@@ -573,6 +579,7 @@ window.ShortcutManager = (function() {
             }
         });
         _reorderDOM();
+        if (window.PecaContextManager) window.PecaContextManager.sincronizarPulsoAtivo();
     }
     
     function abrirCustomizacao(type) {
@@ -584,6 +591,19 @@ window.ShortcutManager = (function() {
     }
 
     async function handleClick(type, event) {
+        if (!Object.prototype.hasOwnProperty.call(state, type)) {
+            if ((type === 'fav3' || type === 'favorito') && window.FavoritosPanelManager) {
+                if (event && event.ctrlKey && !event.shiftKey && !event.altKey) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    window.FavoritosPanelManager.abrirComInclusao();
+                } else {
+                    window.FavoritosPanelManager.toggle();
+                }
+            }
+            return;
+        }
+
         if (!window.PdfEngine || !PdfEngine.getPdfDoc()) { exibirToast('Carregue um PDF.', 'aviso'); return; }
         const currentPage = PdfEngine.getCurrentPage();
 
@@ -678,19 +698,64 @@ window.ShortcutManager = (function() {
 
     function getFabId(type) {
         const map = { 
-            fav1: 'fab-fav1', fav2: 'fab-fav2', fav3: 'fab-fav3', 
+            fav1: 'fab-fav1', fav2: 'fab-fav2',
             embargosAutora: 'fab-embargos-autora', embargosReu: 'fab-embargos-reu', 
             embargosReu2: 'fab-embargos-reu2', acordao: 'fab-acordao' 
         };
         return map[type];
     }
 
+    function getBaseRotulo(type) {
+        return baseRotulos[type] || type;
+    }
+
+    function preencherSeVazio(mapaPaginas) {
+        if (!mapaPaginas || typeof mapaPaginas !== 'object') return [];
+        const preenchidos = [];
+
+        Object.entries(mapaPaginas).forEach(([type, page]) => {
+            if (!Object.prototype.hasOwnProperty.call(state, type)) return;
+            if (!Number.isInteger(page) || page <= 0) return;
+
+            const atual = state[type];
+            const paginaAtual = (typeof atual === 'number') ? atual : atual?.page;
+            if (paginaAtual || atual?.isCustom) return;
+
+            state[type] = { page };
+            preenchidos.push(type);
+        });
+
+        if (preenchidos.length > 0) {
+            updateUI();
+        }
+        return preenchidos;
+    }
+
     return { 
         init, handleClick, updateUI, fecharModal, salvarModal,
+        preencherSeVazio, getFabId, getBaseRotulo,
         getState: () => state,
-        setState: (newState) => { if (newState) { state = { ...state, ...newState }; updateUI(); } },
+        setState: (newState) => {
+            const nextState = {
+                fav1: null,
+                fav2: null,
+                embargosAutora: null,
+                embargosReu: null,
+                embargosReu2: null,
+                acordao: null
+            };
+            if (newState && typeof newState === 'object') {
+                baseOrder.forEach(type => {
+                    if (Object.prototype.hasOwnProperty.call(newState, type)) {
+                        nextState[type] = newState[type] ?? null;
+                    }
+                });
+            }
+            state = nextState;
+            updateUI();
+        },
         reset: () => { 
-            state = { fav1: null, fav2: null, fav3: null, embargosAutora: null, embargosReu: null, embargosReu2: null, acordao: null }; 
+            state = { fav1: null, fav2: null, embargosAutora: null, embargosReu: null, embargosReu2: null, acordao: null }; 
             updateUI(); 
         },
         toggleVisibility: (show) => { 
@@ -698,7 +763,1849 @@ window.ShortcutManager = (function() {
                 const btn = document.getElementById(getFabId(type));
                 if (btn) btn.style.display = show ? 'flex' : 'none';
             });
+            if (window.FavoritosPanelManager) window.FavoritosPanelManager.toggleVisibility(show);
         }
+    };
+})();
+
+/* ================================================
+   MÓDULO DE MARCADORES DE DOCUMENTOS (FAVORITOS PANEL MANAGER V2.0 — ED)
+   ================================================ */
+window.FavoritosPanelManager = (function () {
+    'use strict';
+
+    const MAX_NOME_LEN = 80;
+    const DELETE_ARM_TIMEOUT_MS = 3000;
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+
+    let _items = [];
+    let _termoBusca = '';
+    let _aberto = false;
+    let _barraInclusaoAberta = false;
+    let _paginaPendente = null;
+    let _rotuloPendente = '';
+    let _initialized = false;
+    let _focusRafId = null;
+    let _fabVisivel = false;
+    let _armingDeleteId = null;
+    let _armingDeleteTimer = null;
+    let _trashSvgProto = null;
+    let _checkSvgProto = null;
+
+    function _gerarId() {
+        return 'fav-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+    }
+
+    function _normalizarTexto(texto) {
+        return String(texto || '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase()
+            .trim();
+    }
+
+    function _obterPdfDoc() {
+        return (window.PdfEngine && typeof PdfEngine.getPdfDoc === 'function')
+            ? PdfEngine.getPdfDoc()
+            : null;
+    }
+
+    function _obterPaginaAtual() {
+        if (!_obterPdfDoc()) return null;
+        const page = typeof PdfEngine.getCurrentPage === 'function' ? PdfEngine.getCurrentPage() : 0;
+        return Number.isInteger(page) && page > 0 ? page : null;
+    }
+
+    function _obterRotuloPagina(page) {
+        if (window.PdfEngine && typeof PdfEngine.getDisplayLabel === 'function') {
+            const label = PdfEngine.getDisplayLabel(page);
+            if (label !== undefined && label !== null && String(label).trim() !== '') {
+                return String(label).trim();
+            }
+        }
+        return String(page);
+    }
+
+    function _resolverRotuloExibicao(item) {
+        const pageStr = String(item.page);
+        const rotuloSalvo = (item.rotulo !== undefined && item.rotulo !== null && String(item.rotulo).trim() !== '')
+            ? String(item.rotulo).trim()
+            : '';
+
+        // PdfEngine.getDisplayLabel(page) devolve o índice físico para páginas ainda não renderizadas
+        // (_pageMetadataCache vazio após retomada de sessão); manter `liveStr !== pageStr || !rotuloSalvo`
+        // evita perder o rótulo `fls.` já salvo no backup.
+        if (_obterPdfDoc() && typeof PdfEngine.getDisplayLabel === 'function') {
+            const labelVivo = PdfEngine.getDisplayLabel(item.page);
+            if (labelVivo !== undefined && labelVivo !== null && String(labelVivo).trim() !== '') {
+                const liveStr = String(labelVivo).trim();
+                if (liveStr !== pageStr || !rotuloSalvo) {
+                    return liveStr;
+                }
+            }
+        }
+
+        return rotuloSalvo || pageStr;
+    }
+
+    function _ordenarItens() {
+        _items.sort((a, b) => (a.page - b.page) || (a.criadoEm - b.criadoEm));
+    }
+
+    function _criarIconeLixeiraSvg() {
+        if (!_trashSvgProto) {
+            const svg = document.createElementNS(SVG_NS, 'svg');
+            svg.setAttribute('viewBox', '0 0 24 24');
+            svg.setAttribute('width', '15');
+            svg.setAttribute('height', '15');
+            svg.setAttribute('fill', 'none');
+            svg.setAttribute('stroke', 'currentColor');
+            svg.setAttribute('stroke-width', '2');
+            svg.setAttribute('stroke-linecap', 'round');
+            svg.setAttribute('stroke-linejoin', 'round');
+            svg.setAttribute('aria-hidden', 'true');
+
+            const polyline = document.createElementNS(SVG_NS, 'polyline');
+            polyline.setAttribute('points', '3 6 5 6 21 6');
+            svg.appendChild(polyline);
+
+            const path = document.createElementNS(SVG_NS, 'path');
+            path.setAttribute('d', 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2');
+            svg.appendChild(path);
+
+            _trashSvgProto = svg;
+        }
+        return _trashSvgProto.cloneNode(true);
+    }
+
+    function _criarIconeCheckSvg() {
+        if (!_checkSvgProto) {
+            const svg = document.createElementNS(SVG_NS, 'svg');
+            svg.setAttribute('viewBox', '0 0 24 24');
+            svg.setAttribute('width', '15');
+            svg.setAttribute('height', '15');
+            svg.setAttribute('fill', 'none');
+            svg.setAttribute('stroke', 'currentColor');
+            svg.setAttribute('stroke-width', '2.5');
+            svg.setAttribute('stroke-linecap', 'round');
+            svg.setAttribute('stroke-linejoin', 'round');
+            svg.setAttribute('aria-hidden', 'true');
+
+            const polyline = document.createElementNS(SVG_NS, 'polyline');
+            polyline.setAttribute('points', '20 6 9 17 4 12');
+            svg.appendChild(polyline);
+
+            _checkSvgProto = svg;
+        }
+        return _checkSvgProto.cloneNode(true);
+    }
+
+    function _sanitizarItem(raw) {
+        if (!raw || typeof raw !== 'object') return null;
+        const page = Number.isInteger(raw.page) ? raw.page : parseInt(raw.page, 10);
+        if (!Number.isInteger(page) || page <= 0) return null;
+
+        const nome = typeof raw.nome === 'string' ? raw.nome.trim().slice(0, MAX_NOME_LEN) : '';
+        if (!nome) return null;
+
+        const id = (typeof raw.id === 'string' && raw.id.trim()) ? raw.id.trim() : _gerarId();
+        const rotulo = (raw.rotulo !== undefined && raw.rotulo !== null && String(raw.rotulo).trim() !== '')
+            ? String(raw.rotulo).trim()
+            : String(page);
+        const criadoEm = (typeof raw.criadoEm === 'number' && Number.isFinite(raw.criadoEm))
+            ? raw.criadoEm
+            : Date.now();
+
+        return { id, nome, page, rotulo, criadoEm };
+    }
+
+    function _itemCorrespondeBusca(item, termoNorm) {
+        if (!termoNorm) return true;
+        const nomeNorm = _normalizarTexto(item.nome);
+        const rotuloVivoNorm = _normalizarTexto(_resolverRotuloExibicao(item));
+        const rotuloSalvoNorm = _normalizarTexto(item.rotulo);
+        const pageStr = String(item.page);
+        return nomeNorm.includes(termoNorm)
+            || rotuloVivoNorm.includes(termoNorm)
+            || (rotuloSalvoNorm && rotuloSalvoNorm.includes(termoNorm))
+            || pageStr.includes(termoNorm)
+            || `fl. ${rotuloVivoNorm}`.includes(termoNorm)
+            || `fl ${rotuloVivoNorm}`.includes(termoNorm);
+    }
+
+    function _obterItemElementoPorId(id) {
+        const listEl = document.getElementById('favoritos-list');
+        if (!listEl || !id) return null;
+        const itens = listEl.querySelectorAll('.favoritos-item[data-fav-id]');
+        for (let i = 0; i < itens.length; i++) {
+            if (itens[i].dataset.favId === id) return itens[i];
+        }
+        return null;
+    }
+
+    function _atualizarOrigemTransicao() {
+        const panel = document.getElementById('favoritos-panel');
+        if (!panel) return;
+
+        const fab = document.getElementById('fab-favorito');
+        if (!fab) {
+            panel.style.setProperty('--fav-origin-x', '0px');
+            panel.style.setProperty('--fav-origin-y', '0px');
+            return;
+        }
+
+        const rect = fab.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) {
+            panel.style.setProperty('--fav-origin-x', '0px');
+            panel.style.setProperty('--fav-origin-y', '0px');
+            return;
+        }
+
+        const dx = Math.round((rect.left + rect.width / 2) - (window.innerWidth / 2));
+        const dy = Math.round((rect.top + rect.height / 2) - (window.innerHeight / 2));
+        panel.style.setProperty('--fav-origin-x', `${dx}px`);
+        panel.style.setProperty('--fav-origin-y', `${dy}px`);
+    }
+
+    function _obterFocaveisVisiveis(panel) {
+        if (!panel) return [];
+        const candidatos = panel.querySelectorAll(
+            'button:not([disabled]), input:not([disabled]), [href], select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        return Array.from(candidatos).filter(
+            el => !el.hidden && el.getClientRects().length > 0 && !el.closest('[hidden], [inert], [aria-hidden="true"]')
+        );
+    }
+
+    function _trapFocus(e) {
+        const panel = document.getElementById('favoritos-panel');
+        if (!panel || !_aberto) return;
+
+        const focaveis = _obterFocaveisVisiveis(panel);
+        if (focaveis.length === 0) {
+            e.preventDefault();
+            panel.focus({ preventScroll: true });
+            return;
+        }
+
+        const primeiro = focaveis[0];
+        const ultimo = focaveis[focaveis.length - 1];
+        const ativo = document.activeElement;
+
+        if (e.shiftKey) {
+            if (ativo === primeiro || ativo === panel || !panel.contains(ativo)) {
+                e.preventDefault();
+                ultimo.focus({ preventScroll: true });
+            }
+        } else if (ativo === ultimo || !panel.contains(ativo)) {
+            e.preventDefault();
+            primeiro.focus({ preventScroll: true });
+        }
+    }
+
+    function _haModalSuperiorAberto() {
+        const promptBackdrop = document.getElementById('juris-prompt-backdrop');
+        if (promptBackdrop && promptBackdrop.classList.contains('is-active')) return true;
+
+        const safecutBackdrop = document.getElementById('safecut-backdrop');
+        if (safecutBackdrop && safecutBackdrop.classList.contains('is-active')) return true;
+
+        const transitarBackdrop = document.getElementById('transitar-volumes-backdrop');
+        if (transitarBackdrop && transitarBackdrop.classList.contains('is-active')) return true;
+
+        const thesisModal = document.getElementById('modal-redirecionar-nos-tese');
+        if (thesisModal && (thesisModal.style.display === 'flex' || thesisModal.style.display === 'block')) return true;
+
+        const sharedBackdrop = document.getElementById('shared-tools-backdrop');
+        if (sharedBackdrop && sharedBackdrop.style.display === 'block') return true;
+
+        return false;
+    }
+
+    function _handleDocumentEscape(e) {
+        if (!_aberto || e.key !== 'Escape') return;
+        if (_haModalSuperiorAberto()) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        tratarEscape();
+    }
+
+    function _limparConfirmacaoExclusao() {
+        if (_armingDeleteTimer !== null) {
+            clearTimeout(_armingDeleteTimer);
+            _armingDeleteTimer = null;
+        }
+        if (!_armingDeleteId) return;
+
+        const prevId = _armingDeleteId;
+        _armingDeleteId = null;
+
+        const itemEl = _obterItemElementoPorId(prevId);
+        if (!itemEl) return;
+
+        itemEl.classList.remove('is-arming-delete');
+        const btnDelete = itemEl.querySelector('button[data-action="delete"]');
+        if (btnDelete) {
+            const item = _items.find(it => it.id === prevId);
+            const nome = item ? item.nome : '';
+            btnDelete.textContent = '';
+            btnDelete.appendChild(_criarIconeLixeiraSvg());
+            btnDelete.setAttribute('aria-label', nome ? `Excluir marcador ${nome}` : 'Excluir marcador');
+            btnDelete.title = 'Excluir marcador';
+        }
+    }
+
+    function init() {
+        if (_initialized) return;
+        _initialized = true;
+
+        const fab = document.getElementById('fab-favorito');
+        const backdrop = document.getElementById('favoritos-panel-backdrop');
+        const panel = document.getElementById('favoritos-panel');
+        const nomeInput = document.getElementById('favoritos-nome-input');
+        const searchInput = document.getElementById('favoritos-search-input');
+
+        if (fab) {
+            if (fab.hasAttribute('onclick')) fab.removeAttribute('onclick');
+            _fabVisivel = fab.style.display !== 'none' && !fab.hidden;
+            fab.addEventListener('click', (e) => {
+                if (e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    abrirComInclusao();
+                } else {
+                    toggle();
+                }
+            });
+        }
+
+        if (backdrop) {
+            backdrop.addEventListener('click', (e) => {
+                if (e.target === backdrop) fechar(true);
+            });
+        }
+
+        if (panel) {
+            panel.inert = true;
+
+            panel.addEventListener('click', (e) => {
+                const btn = e.target.closest('button[data-action]');
+                if (!btn || !panel.contains(btn)) {
+                    _limparConfirmacaoExclusao();
+                    return;
+                }
+
+                const action = btn.dataset.action;
+                if (action === 'delete') {
+                    e.stopPropagation();
+                    const id = btn.dataset.favId || btn.closest('[data-fav-id]')?.dataset.favId;
+                    if (id) solicitarExclusao(id);
+                    return;
+                }
+
+                _limparConfirmacaoExclusao();
+
+                if (action === 'add') {
+                    alternarBarraInclusao();
+                } else if (action === 'close') {
+                    fechar(true);
+                } else if (action === 'confirm') {
+                    confirmarInclusao();
+                } else if (action === 'cancel') {
+                    fecharBarraInclusao(true);
+                } else if (action === 'clear') {
+                    limparBusca();
+                } else if (action === 'jump') {
+                    const id = btn.dataset.favId || btn.closest('[data-fav-id]')?.dataset.favId;
+                    if (id) navegarPara(id);
+                }
+            });
+
+            panel.addEventListener('keydown', (e) => {
+                if (_aberto && e.key === 'Tab') {
+                    _trapFocus(e);
+                }
+            });
+        }
+
+        if (nomeInput) {
+            nomeInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    confirmarInclusao();
+                }
+            });
+        }
+
+        if (searchInput) {
+            searchInput.addEventListener('input', (e) => {
+                filtrar(e.target.value);
+            });
+
+            searchInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    const listEl = document.getElementById('favoritos-list');
+                    const firstBtn = listEl ? listEl.querySelector('button[data-action="jump"]') : null;
+                    if (firstBtn) {
+                        const id = firstBtn.dataset.favId || firstBtn.closest('[data-fav-id]')?.dataset.favId;
+                        if (id) {
+                            e.preventDefault();
+                            navegarPara(id);
+                        }
+                    }
+                }
+            });
+        }
+
+        atualizarBotaoEstrela();
+        renderizarLista();
+    }
+
+    function isAberto() {
+        return _aberto;
+    }
+
+    function toggle() {
+        if (_aberto) fechar(true);
+        else abrir();
+    }
+
+    function abrir(opcoes = {}) {
+        if (!_obterPdfDoc()) {
+            if (typeof exibirToast === 'function') exibirToast('Carregue um PDF.', 'aviso');
+            return;
+        }
+
+        const panel = document.getElementById('favoritos-panel');
+        if (!panel || _aberto) return;
+
+        const backdrop = document.getElementById('favoritos-panel-backdrop');
+        const fab = document.getElementById('fab-favorito');
+        const searchInput = document.getElementById('favoritos-search-input');
+        const btnLimpar = document.getElementById('btn-fav-limpar-busca');
+
+        _termoBusca = '';
+        if (searchInput) searchInput.value = '';
+        if (btnLimpar) btnLimpar.hidden = true;
+
+        _aberto = true;
+        renderizarLista();
+
+        panel.inert = false;
+        panel.style.transition = 'none';
+        _atualizarOrigemTransicao();
+        void panel.offsetWidth; // Posiciona imediatamente sobre a estrela antes da transição GPU
+        panel.style.transition = '';
+
+        if (backdrop) {
+            backdrop.classList.add('is-active');
+            backdrop.setAttribute('aria-hidden', 'false');
+        }
+        panel.classList.add('is-active');
+        panel.setAttribute('aria-hidden', 'false');
+
+        if (fab) {
+            fab.classList.add('is-panel-open');
+            fab.setAttribute('aria-expanded', 'true');
+        }
+
+        document.addEventListener('keydown', _handleDocumentEscape, true);
+
+        if (_focusRafId !== null) {
+            cancelAnimationFrame(_focusRafId);
+            _focusRafId = null;
+        }
+
+        if (!opcoes || opcoes.focarPadrao !== false) {
+            _focusRafId = requestAnimationFrame(() => {
+                _focusRafId = null;
+                if (!_aberto) return;
+                const alvo = _items.length > 0
+                    ? document.getElementById('favoritos-search-input')
+                    : document.getElementById('btn-fav-abrir-inclusao');
+                if (alvo && typeof alvo.focus === 'function') {
+                    alvo.focus({ preventScroll: true });
+                }
+            });
+        }
+    }
+
+    function abrirComInclusao() {
+        if (!_obterPdfDoc()) {
+            if (typeof exibirToast === 'function') exibirToast('Carregue um PDF.', 'aviso');
+            return;
+        }
+
+        if (!_aberto) {
+            abrir({ focarPadrao: false });
+        } else if (_focusRafId !== null) {
+            cancelAnimationFrame(_focusRafId);
+            _focusRafId = null;
+        }
+
+        abrirBarraInclusao();
+    }
+
+    function fechar(devolverFoco = true) {
+        const deveDevolverFoco = devolverFoco !== false;
+        const panel = document.getElementById('favoritos-panel');
+        const backdrop = document.getElementById('favoritos-panel-backdrop');
+        const fab = document.getElementById('fab-favorito');
+
+        if (_focusRafId !== null) {
+            cancelAnimationFrame(_focusRafId);
+            _focusRafId = null;
+        }
+
+        document.removeEventListener('keydown', _handleDocumentEscape, true);
+        _limparConfirmacaoExclusao();
+
+        if (_barraInclusaoAberta) {
+            fecharBarraInclusao(false);
+        }
+
+        const estavaAberto = _aberto;
+        _aberto = false;
+
+        if (estavaAberto) {
+            _atualizarOrigemTransicao();
+        }
+
+        const botaoVisivel = Boolean(
+            fab && _fabVisivel && !fab.hidden && fab.style.display !== 'none' && fab.offsetParent !== null
+        );
+        if (deveDevolverFoco && estavaAberto && botaoVisivel && typeof fab.focus === 'function') {
+            fab.focus({ preventScroll: true });
+        } else if (panel && document.activeElement && panel.contains(document.activeElement) && typeof document.activeElement.blur === 'function') {
+            document.activeElement.blur();
+        }
+
+        if (panel) {
+            panel.classList.remove('is-active');
+            panel.setAttribute('aria-hidden', 'true');
+            panel.inert = true;
+        }
+        if (backdrop) {
+            backdrop.classList.remove('is-active');
+            backdrop.setAttribute('aria-hidden', 'true');
+        }
+        if (fab) {
+            fab.classList.remove('is-panel-open');
+            fab.setAttribute('aria-expanded', 'false');
+        }
+    }
+
+    function tratarEscape() {
+        if (_armingDeleteId) {
+            _limparConfirmacaoExclusao();
+            return;
+        }
+
+        const addBar = document.getElementById('favoritos-add-bar');
+        if (_barraInclusaoAberta || (addBar && addBar.classList.contains('is-visible'))) {
+            fecharBarraInclusao(true);
+            return;
+        }
+
+        const searchInput = document.getElementById('favoritos-search-input');
+        if (searchInput && document.activeElement === searchInput && _termoBusca.trim().length > 0) {
+            limparBusca();
+            return;
+        }
+
+        fechar(true);
+    }
+
+    function alternarBarraInclusao() {
+        const addBar = document.getElementById('favoritos-add-bar');
+        const visivel = _barraInclusaoAberta || Boolean(addBar && addBar.classList.contains('is-visible'));
+        if (visivel) fecharBarraInclusao(true);
+        else abrirBarraInclusao();
+    }
+
+    function abrirBarraInclusao() {
+        if (!_obterPdfDoc()) {
+            if (typeof exibirToast === 'function') exibirToast('Carregue um PDF para marcar documentos.', 'aviso');
+            return;
+        }
+
+        const page = typeof PdfEngine.getCurrentPage === 'function' ? PdfEngine.getCurrentPage() : 0;
+        if (!Number.isInteger(page) || page <= 0) {
+            if (typeof exibirToast === 'function') exibirToast('Não foi possível identificar a página atual do PDF.', 'aviso');
+            return;
+        }
+
+        _limparConfirmacaoExclusao();
+
+        const rotulo = _obterRotuloPagina(page);
+        _paginaPendente = page;
+        _rotuloPendente = rotulo;
+        _barraInclusaoAberta = true;
+
+        const addBar = document.getElementById('favoritos-add-bar');
+        const pageBadge = document.getElementById('favoritos-add-page-badge');
+        const nomeInput = document.getElementById('favoritos-nome-input');
+        const btnAbrir = document.getElementById('btn-fav-abrir-inclusao');
+
+        if (pageBadge) pageBadge.textContent = `fl. ${rotulo}`;
+        if (addBar) {
+            addBar.classList.add('is-visible');
+            addBar.setAttribute('aria-hidden', 'false');
+        }
+        if (btnAbrir) btnAbrir.setAttribute('aria-expanded', 'true');
+
+        if (nomeInput) {
+            nomeInput.value = '';
+            requestAnimationFrame(() => {
+                if (_barraInclusaoAberta) nomeInput.focus({ preventScroll: true });
+            });
+        }
+    }
+
+    function fecharBarraInclusao(focarBotao = true) {
+        const deveFocarBotao = focarBotao !== false;
+        _barraInclusaoAberta = false;
+        _paginaPendente = null;
+        _rotuloPendente = '';
+
+        const addBar = document.getElementById('favoritos-add-bar');
+        const nomeInput = document.getElementById('favoritos-nome-input');
+        const btnAbrir = document.getElementById('btn-fav-abrir-inclusao');
+
+        if (deveFocarBotao && btnAbrir && typeof btnAbrir.focus === 'function') {
+            btnAbrir.focus({ preventScroll: true });
+        } else if (addBar && document.activeElement && addBar.contains(document.activeElement) && typeof document.activeElement.blur === 'function') {
+            document.activeElement.blur();
+        }
+
+        if (addBar) {
+            addBar.classList.remove('is-visible');
+            addBar.setAttribute('aria-hidden', 'true');
+        }
+        if (nomeInput) nomeInput.value = '';
+        if (btnAbrir) btnAbrir.setAttribute('aria-expanded', 'false');
+    }
+
+    async function confirmarInclusao() {
+        const nomeInput = document.getElementById('favoritos-nome-input');
+        const nome = nomeInput ? nomeInput.value.trim().slice(0, MAX_NOME_LEN) : '';
+        if (!nome) {
+            if (typeof exibirToast === 'function') exibirToast('Informe um nome para identificar o documento.', 'aviso');
+            if (nomeInput && typeof nomeInput.focus === 'function') nomeInput.focus({ preventScroll: true });
+            return;
+        }
+
+        let page = _paginaPendente;
+        if (!Number.isInteger(page) || page <= 0) {
+            page = _obterPaginaAtual();
+        }
+        if (!Number.isInteger(page) || page <= 0) {
+            if (typeof exibirToast === 'function') exibirToast('Carregue um PDF para salvar o marcador.', 'aviso');
+            return;
+        }
+
+        _limparConfirmacaoExclusao();
+
+        const existenteNaPagina = _items.find(it => it.page === page);
+        const rotulo = _rotuloPendente || _obterRotuloPagina(page);
+        const novoItem = {
+            id: _gerarId(),
+            nome,
+            page,
+            rotulo,
+            criadoEm: Date.now()
+        };
+
+        _items.push(novoItem);
+        _ordenarItens();
+        fecharBarraInclusao(false);
+
+        if (_termoBusca.trim().length > 0) {
+            _termoBusca = '';
+            const searchInput = document.getElementById('favoritos-search-input');
+            const btnLimpar = document.getElementById('btn-fav-limpar-busca');
+            if (searchInput) searchInput.value = '';
+            if (btnLimpar) btnLimpar.hidden = true;
+        }
+
+        renderizarLista();
+        atualizarBotaoEstrela();
+
+        const novoItemEl = _obterItemElementoPorId(novoItem.id);
+        if (novoItemEl && typeof novoItemEl.scrollIntoView === 'function') {
+            novoItemEl.scrollIntoView({ block: 'nearest' });
+        }
+
+        const btnAbrir = document.getElementById('btn-fav-abrir-inclusao');
+        if (_aberto && btnAbrir && typeof btnAbrir.focus === 'function') {
+            btnAbrir.focus({ preventScroll: true });
+        }
+
+        if (typeof exibirToast === 'function') {
+            const msg = existenteNaPagina
+                ? `Marcador "${nome}" salvo na fl. ${rotulo} (fl. já possuía "${existenteNaPagina.nome}").`
+                : `Marcador "${nome}" salvo na fl. ${rotulo}.`;
+            exibirToast(msg, 'sucesso');
+        }
+        if (typeof salvarBackupAutomatico === 'function') {
+            await salvarBackupAutomatico();
+        }
+    }
+
+    function solicitarExclusao(id) {
+        const item = _items.find(it => it.id === id);
+        if (!item) {
+            _limparConfirmacaoExclusao();
+            return;
+        }
+
+        if (_armingDeleteId === id) {
+            _limparConfirmacaoExclusao();
+            excluir(id);
+            return;
+        }
+
+        _limparConfirmacaoExclusao();
+        _armingDeleteId = id;
+
+        const itemEl = _obterItemElementoPorId(id);
+        if (itemEl) {
+            itemEl.classList.add('is-arming-delete');
+            const btnDelete = itemEl.querySelector('button[data-action="delete"]');
+            if (btnDelete) {
+                btnDelete.textContent = '';
+                btnDelete.appendChild(_criarIconeCheckSvg());
+                btnDelete.setAttribute('aria-label', `Confirmar exclusão de ${item.nome}`);
+                btnDelete.title = 'Clique novamente para confirmar exclusão';
+            }
+        }
+
+        _armingDeleteTimer = setTimeout(() => {
+            _limparConfirmacaoExclusao();
+        }, DELETE_ARM_TIMEOUT_MS);
+    }
+
+    async function excluir(id) {
+        _limparConfirmacaoExclusao();
+
+        const idx = _items.findIndex(item => item.id === id);
+        if (idx === -1) return;
+
+        const [removido] = _items.splice(idx, 1);
+        renderizarLista();
+        atualizarBotaoEstrela();
+
+        if (_aberto) {
+            const alvo = _items.length > 0
+                ? document.getElementById('favoritos-search-input')
+                : document.getElementById('btn-fav-abrir-inclusao');
+            if (alvo && typeof alvo.focus === 'function') {
+                alvo.focus({ preventScroll: true });
+            }
+        }
+
+        if (typeof exibirToast === 'function') {
+            exibirToast(`Marcador "${removido.nome}" removido.`, 'info');
+        }
+        if (typeof salvarBackupAutomatico === 'function') {
+            await salvarBackupAutomatico();
+        }
+    }
+
+    function navegarPara(id) {
+        const item = _items.find(it => it.id === id);
+        if (!item) return;
+
+        const pdfDoc = _obterPdfDoc();
+        if (!pdfDoc) {
+            if (typeof exibirToast === 'function') {
+                exibirToast('Carregue um PDF para acessar este marcador.', 'aviso');
+            }
+            return;
+        }
+
+        if (item.page > pdfDoc.numPages || item.page < 1) {
+            if (typeof exibirToast === 'function') {
+                exibirToast('Página fora do limite do PDF atual.', 'aviso');
+            }
+            return;
+        }
+
+        if (typeof PdfEngine.goToPage === 'function') {
+            PdfEngine.goToPage(item.page);
+        }
+        fechar(true);
+    }
+
+    function filtrar(val = '') {
+        _limparConfirmacaoExclusao();
+        _termoBusca = String(val ?? '');
+
+        const searchInput = document.getElementById('favoritos-search-input');
+        if (searchInput && searchInput.value !== _termoBusca) {
+            searchInput.value = _termoBusca;
+        }
+
+        const btnLimpar = document.getElementById('btn-fav-limpar-busca');
+        if (btnLimpar) {
+            btnLimpar.hidden = _termoBusca.trim().length === 0;
+        }
+
+        renderizarLista();
+    }
+
+    function limparBusca() {
+        _limparConfirmacaoExclusao();
+        _termoBusca = '';
+        const searchInput = document.getElementById('favoritos-search-input');
+        const btnLimpar = document.getElementById('btn-fav-limpar-busca');
+
+        if (searchInput) {
+            searchInput.value = '';
+            if (_aberto && typeof searchInput.focus === 'function') {
+                searchInput.focus({ preventScroll: true });
+            }
+        }
+        if (btnLimpar) btnLimpar.hidden = true;
+
+        renderizarLista();
+    }
+
+    function renderizarLista() {
+        _limparConfirmacaoExclusao();
+
+        const listEl = document.getElementById('favoritos-list');
+        const emptyState = document.getElementById('favoritos-empty-state');
+        if (!listEl) return;
+
+        const termoNorm = _normalizarTexto(_termoBusca);
+        const filtrados = termoNorm
+            ? _items.filter(item => _itemCorrespondeBusca(item, termoNorm))
+            : _items;
+
+        const paginaAtual = _obterPaginaAtual();
+        const itemTag = (listEl.tagName === 'UL' || listEl.tagName === 'OL') ? 'li' : 'div';
+        const fragment = document.createDocumentFragment();
+
+        filtrados.forEach(item => {
+            const rotuloExibicao = _resolverRotuloExibicao(item);
+            const itemEl = document.createElement(itemTag);
+            itemEl.className = 'favoritos-item';
+            itemEl.setAttribute('role', 'listitem');
+            itemEl.dataset.favId = item.id;
+
+            const isCurrent = paginaAtual !== null && item.page === paginaAtual;
+            if (isCurrent) {
+                itemEl.classList.add('is-current-page');
+            }
+
+            const btnJump = document.createElement('button');
+            btnJump.type = 'button';
+            btnJump.className = 'favoritos-item__jump';
+            btnJump.dataset.action = 'jump';
+            btnJump.dataset.favId = item.id;
+            if (isCurrent) {
+                btnJump.setAttribute('aria-current', 'page');
+            }
+
+            const nomeSpan = document.createElement('span');
+            nomeSpan.className = 'favoritos-item__name';
+            nomeSpan.textContent = item.nome;
+            nomeSpan.title = item.nome;
+
+            const pageSpan = document.createElement('span');
+            pageSpan.className = 'favoritos-item__page';
+            pageSpan.textContent = `fl. ${rotuloExibicao}`;
+            if (rotuloExibicao !== String(item.page)) {
+                pageSpan.title = `Página física ${item.page}`;
+            }
+
+            btnJump.appendChild(nomeSpan);
+            btnJump.appendChild(pageSpan);
+
+            const btnDelete = document.createElement('button');
+            btnDelete.type = 'button';
+            btnDelete.className = 'favoritos-icon-btn favoritos-icon-btn--delete';
+            btnDelete.dataset.action = 'delete';
+            btnDelete.dataset.favId = item.id;
+            btnDelete.setAttribute('aria-label', `Excluir marcador ${item.nome}`);
+            btnDelete.title = 'Excluir marcador';
+            btnDelete.appendChild(_criarIconeLixeiraSvg());
+
+            itemEl.appendChild(btnJump);
+            itemEl.appendChild(btnDelete);
+            fragment.appendChild(itemEl);
+        });
+
+        listEl.textContent = '';
+        listEl.appendChild(fragment);
+        listEl.hidden = filtrados.length === 0;
+
+        if (emptyState) {
+            emptyState.hidden = filtrados.length > 0;
+            if (filtrados.length === 0) {
+                emptyState.textContent = _items.length === 0
+                    ? 'Nenhum documento marcado ainda. Clique em + para salvar a página atual.'
+                    : 'Nenhum marcador encontrado para esta busca.';
+            }
+        }
+    }
+
+    function atualizarBotaoEstrela() {
+        const total = _items.length;
+        const fab = document.getElementById('fab-favorito');
+        const badge = document.getElementById('fab-favorito-badge');
+        const panelCount = document.getElementById('favoritos-panel-count');
+
+        if (fab) {
+            fab.classList.toggle('has-bookmarks', total > 0);
+            fab.setAttribute(
+                'data-tooltip',
+                total > 0
+                    ? `Marcadores de Documentos (${total})\n[Ctrl+Clique] Marcar página atual`
+                    : 'Marcadores de Documentos — clique para abrir\n[Ctrl+Clique] Marcar página atual'
+            );
+            fab.setAttribute(
+                'aria-label',
+                total > 0
+                    ? `Marcadores de Documentos (${total})`
+                    : 'Marcadores de Documentos'
+            );
+        }
+
+        if (badge) {
+            badge.textContent = total > 99 ? '99+' : String(total);
+            badge.hidden = total === 0;
+        }
+
+        if (panelCount) {
+            panelCount.textContent = String(total);
+        }
+    }
+
+    function toggleVisibility(show) {
+        const visivel = Boolean(show);
+        _fabVisivel = visivel;
+
+        const fab = document.getElementById('fab-favorito');
+        if (fab) {
+            fab.style.display = visivel ? 'flex' : 'none';
+        }
+
+        if (!visivel && _aberto) {
+            fechar(false);
+        }
+    }
+
+    function getState() {
+        return _items.map(item => ({ ...item }));
+    }
+
+    function setState(lista, favoritoLegado = null) {
+        _limparConfirmacaoExclusao();
+        if (_aberto) fechar(false);
+        else if (_barraInclusaoAberta) fecharBarraInclusao(false);
+
+        _termoBusca = '';
+        const searchInput = document.getElementById('favoritos-search-input');
+        const btnLimpar = document.getElementById('btn-fav-limpar-busca');
+        if (searchInput) searchInput.value = '';
+        if (btnLimpar) btnLimpar.hidden = true;
+
+        if (Array.isArray(lista)) {
+            const idsVistos = new Set();
+            _items = [];
+            lista.forEach(raw => {
+                const sanitizado = _sanitizarItem(raw);
+                if (!sanitizado) return;
+                if (idsVistos.has(sanitizado.id)) {
+                    sanitizado.id = _gerarId();
+                }
+                idsVistos.add(sanitizado.id);
+                _items.push(sanitizado);
+            });
+            _ordenarItens();
+        } else if (favoritoLegado !== null && favoritoLegado !== undefined) {
+            let pageLegada = null;
+            let nomeLegado = 'Favorito';
+            let criadoEmLegado = Date.now();
+
+            if (typeof favoritoLegado === 'number') {
+                pageLegada = Number.isInteger(favoritoLegado) && favoritoLegado > 0 ? favoritoLegado : null;
+            } else if (typeof favoritoLegado === 'object') {
+                const parsed = Number.isInteger(favoritoLegado.page)
+                    ? favoritoLegado.page
+                    : parseInt(favoritoLegado.page, 10);
+                if (Number.isInteger(parsed) && parsed > 0) {
+                    pageLegada = parsed;
+                }
+                if (typeof favoritoLegado.label === 'string' && favoritoLegado.label.trim()) {
+                    nomeLegado = favoritoLegado.label.trim().slice(0, MAX_NOME_LEN);
+                }
+                if (typeof favoritoLegado.customizedAt === 'number' && Number.isFinite(favoritoLegado.customizedAt)) {
+                    criadoEmLegado = favoritoLegado.customizedAt;
+                }
+            }
+
+            _items = pageLegada
+                ? [{
+                    id: _gerarId(),
+                    nome: nomeLegado,
+                    page: pageLegada,
+                    rotulo: String(pageLegada),
+                    criadoEm: criadoEmLegado
+                }]
+                : [];
+        } else {
+            _items = [];
+        }
+
+        atualizarBotaoEstrela();
+        renderizarLista();
+    }
+
+    function reset() {
+        _limparConfirmacaoExclusao();
+        if (_aberto) fechar(false);
+        else if (_barraInclusaoAberta) fecharBarraInclusao(false);
+
+        _items = [];
+        _termoBusca = '';
+        _paginaPendente = null;
+        _rotuloPendente = '';
+
+        const searchInput = document.getElementById('favoritos-search-input');
+        const btnLimpar = document.getElementById('btn-fav-limpar-busca');
+        if (searchInput) searchInput.value = '';
+        if (btnLimpar) btnLimpar.hidden = true;
+
+        atualizarBotaoEstrela();
+        renderizarLista();
+    }
+
+    return {
+        init,
+        toggle,
+        abrir,
+        abrirComInclusao,
+        fechar,
+        isAberto,
+        tratarEscape,
+        alternarBarraInclusao,
+        abrirBarraInclusao,
+        fecharBarraInclusao,
+        confirmarInclusao,
+        solicitarExclusao,
+        excluir,
+        navegarPara,
+        filtrar,
+        limparBusca,
+        renderizarLista,
+        atualizarBotaoEstrela,
+        toggleVisibility,
+        getState,
+        setState,
+        reset
+    };
+})();
+
+/* ================================================
+   MÓDULO DE CONTEXTO DE PEÇAS PROCESSUAIS (PECA CONTEXT MANAGER V2.1 — ED)
+   ================================================ */
+window.PecaContextManager = (function () {
+    'use strict';
+
+    const getParserVersion = () =>
+        (window.PjeParser && Number.isInteger(window.PjeParser.PARSER_VERSION))
+            ? window.PjeParser.PARSER_VERSION
+            : 3;
+
+    const PECAS_PRINCIPAIS = Object.freeze([
+        'embargosAutora',
+        'embargosReu',
+        'embargosReu2',
+        'acordao'
+    ]);
+
+    const POLO_EMBARGOS_PARA_ATALHO = Object.freeze({
+        'Parte Autora': 'embargosAutora',
+        'Parte Ré': 'embargosReu',
+        'Parte Ré 2': 'embargosReu2'
+    });
+
+    const ROTULOS_DECISAO = Object.freeze({
+        acordao: 'Acórdão',
+        embargos: 'Decisão de Embargos',
+        sentenca: 'Sentença'
+    });
+
+    const _criarIntervalosVazios = () => ({
+        embargosAutora: null,
+        embargosReu: null,
+        embargosReu2: null,
+        acordao: null
+    });
+
+    let _versao = getParserVersion();
+    let _analisado = false;
+    let _encontrado = false;
+    let _pdfHash = null;
+    let _totalPaginasPdf = 0;
+    let _primeiraPaginaSumario = null;
+    let _decisoes = [];
+    let _embargosDeclaracao = [];
+    let _contestacoes = [];
+    let _recursosOrdinarios = [];
+    let _intervalos = _criarIntervalosVazios();
+    let _ultimaPecaAtivaFabKey = null;
+    let _ultimoCacheUI = null;
+    let _analiseSeq = 0;
+
+    const ORIGENS_INTERVALO = new Set(['sumario', 'alfinete', 'atalho']);
+
+    function _sanitizarIntervalo(iv, incluirSubtipo = false) {
+        if (!iv || typeof iv !== 'object') return null;
+        const inicio = Number(iv.inicio);
+        const fim = Number(iv.fim);
+        if (!Number.isInteger(inicio) || !Number.isInteger(fim) || inicio <= 0 || fim < inicio) {
+            return null;
+        }
+        const limpo = { inicio, fim, fimEstimado: Boolean(iv.fimEstimado) };
+        if (incluirSubtipo) {
+            limpo.subtipo = (iv.subtipo === 'acordao' || iv.subtipo === 'embargos') ? iv.subtipo : 'sentenca';
+        }
+        if (typeof iv.origem === 'string' && ORIGENS_INTERVALO.has(iv.origem)) {
+            limpo.origem = iv.origem;
+        }
+        return limpo;
+    }
+
+    function _intervalosIguais(a, b) {
+        if (a === b) return true;
+        if (!a || !b) return false;
+        return a.inicio === b.inicio && a.fim === b.fim && (a.origem || null) === (b.origem || null);
+    }
+
+    function _temAlgumIntervalo() {
+        return PECAS_PRINCIPAIS.some(k => Boolean(_intervalos[k]));
+    }
+
+    function isModoLegado() {
+        return _analisado && !_encontrado;
+    }
+
+    function getState() {
+        if (_versao === 0) return null;
+        if (
+            !_analisado &&
+            !_pdfHash &&
+            _totalPaginasPdf === 0 &&
+            !_primeiraPaginaSumario &&
+            _decisoes.length === 0 &&
+            _embargosDeclaracao.length === 0 &&
+            _contestacoes.length === 0 &&
+            _recursosOrdinarios.length === 0 &&
+            !_temAlgumIntervalo()
+        ) {
+            return null;
+        }
+
+        const intervalosClone = _criarIntervalosVazios();
+        PECAS_PRINCIPAIS.forEach(k => {
+            if (_intervalos[k]) {
+                const clone = {
+                    inicio: _intervalos[k].inicio,
+                    fim: _intervalos[k].fim,
+                    fimEstimado: Boolean(_intervalos[k].fimEstimado)
+                };
+                if (k === 'acordao' && _intervalos[k].subtipo) {
+                    clone.subtipo = _intervalos[k].subtipo;
+                }
+                if (_intervalos[k].origem) {
+                    clone.origem = _intervalos[k].origem;
+                }
+                intervalosClone[k] = clone;
+            }
+        });
+
+        return {
+            versao: _versao,
+            encontrado: _encontrado,
+            pdfHash: _pdfHash,
+            totalPaginasPdf: _totalPaginasPdf,
+            primeiraPaginaSumario: _primeiraPaginaSumario,
+            decisoes: _decisoes.map(d => ({ inicio: d.inicio, fim: d.fim, fimEstimado: d.fimEstimado, subtipo: d.subtipo })),
+            embargosDeclaracao: _embargosDeclaracao.map(e => ({ inicio: e.inicio, fim: e.fim, fimEstimado: e.fimEstimado })),
+            contestacoes: _contestacoes.map(c => ({ inicio: c.inicio, fim: c.fim, fimEstimado: c.fimEstimado })),
+            recursosOrdinarios: _recursosOrdinarios.map(r => ({ inicio: r.inicio, fim: r.fim, fimEstimado: r.fimEstimado })),
+            intervalos: intervalosClone
+        };
+    }
+
+    function setState(dados) {
+        _analiseSeq += 1;
+
+        if (!dados || typeof dados !== 'object') {
+            reset();
+            return;
+        }
+
+        _versao = Number.isInteger(dados.versao) ? dados.versao : 1;
+        _analisado = true;
+        _pdfHash = (typeof dados.pdfHash === 'string' && dados.pdfHash) ? dados.pdfHash : null;
+        _totalPaginasPdf = (Number.isInteger(dados.totalPaginasPdf) && dados.totalPaginasPdf > 0)
+            ? dados.totalPaginasPdf
+            : 0;
+        _primeiraPaginaSumario = (Number.isInteger(dados.primeiraPaginaSumario) && dados.primeiraPaginaSumario > 0)
+            ? dados.primeiraPaginaSumario
+            : null;
+        _decisoes = Array.isArray(dados.decisoes)
+            ? dados.decisoes.map(d => _sanitizarIntervalo(d, true)).filter(Boolean)
+            : [];
+        _embargosDeclaracao = Array.isArray(dados.embargosDeclaracao)
+            ? dados.embargosDeclaracao.map(e => _sanitizarIntervalo(e)).filter(Boolean)
+            : [];
+        _contestacoes = Array.isArray(dados.contestacoes)
+            ? dados.contestacoes.map(c => _sanitizarIntervalo(c)).filter(Boolean)
+            : [];
+        _recursosOrdinarios = Array.isArray(dados.recursosOrdinarios)
+            ? dados.recursosOrdinarios.map(r => _sanitizarIntervalo(r)).filter(Boolean)
+            : [];
+
+        _intervalos = _criarIntervalosVazios();
+        if (dados.intervalos && typeof dados.intervalos === 'object') {
+            PECAS_PRINCIPAIS.forEach(k => {
+                const rawIv = dados.intervalos[k];
+                _intervalos[k] = _sanitizarIntervalo(rawIv, k === 'acordao' && Boolean(rawIv?.subtipo));
+            });
+        }
+
+        _encontrado = typeof dados.encontrado === 'boolean'
+            ? dados.encontrado
+            : Boolean(
+                _primeiraPaginaSumario ||
+                _decisoes.length > 0 ||
+                _embargosDeclaracao.length > 0 ||
+                _contestacoes.length > 0 ||
+                _recursosOrdinarios.length > 0 ||
+                _temAlgumIntervalo()
+            );
+
+        _ultimaPecaAtivaFabKey = null;
+        _ultimoCacheUI = null;
+        atualizarEstadoNavegacao(null, true);
+    }
+
+    function reset() {
+        _analiseSeq += 1;
+        _versao = getParserVersion();
+        _analisado = false;
+        _encontrado = false;
+        _pdfHash = null;
+        _totalPaginasPdf = 0;
+        _primeiraPaginaSumario = null;
+        _decisoes = [];
+        _embargosDeclaracao = [];
+        _contestacoes = [];
+        _recursosOrdinarios = [];
+        _intervalos = _criarIntervalosVazios();
+        _ultimaPecaAtivaFabKey = null;
+        _ultimoCacheUI = null;
+        atualizarEstadoNavegacao(null, true);
+    }
+
+    function marcarFalhaAnalise(totalPaginas) {
+        _versao = 0;
+        _analisado = true;
+        _encontrado = false;
+        _pdfHash = null;
+        _primeiraPaginaSumario = null;
+        _decisoes = [];
+        _embargosDeclaracao = [];
+        _contestacoes = [];
+        _recursosOrdinarios = [];
+        _intervalos = _criarIntervalosVazios();
+        _totalPaginasPdf = (Number.isInteger(totalPaginas) && totalPaginas > 0) ? totalPaginas : 0;
+        _ultimaPecaAtivaFabKey = null;
+        _ultimoCacheUI = null;
+        atualizarEstadoNavegacao(null, true);
+    }
+
+    function precisaReanalisar(pdfHashAtual, totalPaginasAtual) {
+        const versaoAtual = getParserVersion();
+        const paginasCompativeis =
+            _totalPaginasPdf === 0 ||
+            !totalPaginasAtual ||
+            _totalPaginasPdf === totalPaginasAtual;
+        const hashCompativel =
+            !pdfHashAtual ||
+            !_pdfHash ||
+            _pdfHash === pdfHashAtual;
+
+        if (_analisado && _versao === versaoAtual && paginasCompativeis && hashCompativel) {
+            return false;
+        }
+        return true;
+    }
+
+    function iniciarTokenAnalise() {
+        _analiseSeq += 1;
+        return _analiseSeq;
+    }
+
+    function isTokenValido(token, pdfDocRef) {
+        if (token !== _analiseSeq || !pdfDocRef) return false;
+        return Boolean(window.PdfEngine && PdfEngine.getPdfDoc() === pdfDocRef);
+    }
+
+    function aplicarResultadoSumario(resultado, pdfHashAtual) {
+        if (!resultado || typeof resultado !== 'object') {
+            return { preenchidos: [], embargosSemVinculo: 0 };
+        }
+
+        _versao = Number.isInteger(resultado.parserVersion) ? resultado.parserVersion : getParserVersion();
+        _analisado = true;
+        _encontrado = Boolean(resultado.encontrado);
+        _pdfHash = pdfHashAtual || _pdfHash || null;
+        _totalPaginasPdf = (Number.isInteger(resultado.totalPaginasPdf) && resultado.totalPaginasPdf > 0)
+            ? resultado.totalPaginasPdf
+            : 0;
+        _primeiraPaginaSumario = (Number.isInteger(resultado.primeiraPaginaSumario) && resultado.primeiraPaginaSumario > 0)
+            ? resultado.primeiraPaginaSumario
+            : null;
+        _decisoes = Array.isArray(resultado.decisoes)
+            ? resultado.decisoes.map(d => _sanitizarIntervalo(d, true)).filter(Boolean)
+            : [];
+        _embargosDeclaracao = Array.isArray(resultado.embargosDeclaracao)
+            ? resultado.embargosDeclaracao.map(e => _sanitizarIntervalo(e)).filter(Boolean)
+            : [];
+        _contestacoes = Array.isArray(resultado.contestacoes)
+            ? resultado.contestacoes.map(c => _sanitizarIntervalo(c)).filter(Boolean)
+            : [];
+        _recursosOrdinarios = Array.isArray(resultado.recursosOrdinarios)
+            ? resultado.recursosOrdinarios.map(r => _sanitizarIntervalo(r)).filter(Boolean)
+            : [];
+
+        const ivRes = resultado.intervalos || {};
+        const ivAcordao = ivRes.acordao || ivRes.sentenca || null;
+        _intervalos.acordao = _sanitizarIntervalo(ivAcordao, Boolean(ivAcordao?.subtipo));
+
+        const preenchidos = [];
+        const paginaAcordao = resultado.atalhos?.acordao ?? resultado.atalhos?.sentenca ?? null;
+        if (window.ShortcutManager && Number.isInteger(paginaAcordao) && paginaAcordao > 0) {
+            const tiposBase = ShortcutManager.preencherSeVazio({ acordao: paginaAcordao });
+            tiposBase.forEach(type => {
+                preenchidos.push({
+                    type,
+                    rotulo: ShortcutManager.getBaseRotulo(type),
+                    page: paginaAcordao
+                });
+            });
+        }
+
+        const resEmbargos = reconciliarEmbargosComAlfinete({ atualizarUI: false });
+        if (resEmbargos && Array.isArray(resEmbargos.preenchidos)) {
+            resEmbargos.preenchidos.forEach(item => preenchidos.push(item));
+        }
+
+        const vinculadosSumario = resEmbargos?.vinculadosSumario ?? 0;
+        const embargosSemVinculo = Math.max(0, _embargosDeclaracao.length - vinculadosSumario);
+
+        atualizarEstadoNavegacao(null, true);
+        return { preenchidos, embargosSemVinculo };
+    }
+
+    function reconciliarEmbargosComAlfinete(opts = {}) {
+        const chavesEmbargos = Object.values(POLO_EMBARGOS_PARA_ATALHO);
+        const permitirAutoPreencher = opts.preencherAtalhos !== false;
+        const totalPagsAtual = (window.PdfEngine && PdfEngine.getPdfDoc()?.numPages) || _totalPaginasPdf || 0;
+
+        const pecasAgrupadas = (window.GeneralPinsManager && typeof GeneralPinsManager.obterPecasAgrupadas === 'function')
+            ? (GeneralPinsManager.obterPecasAgrupadas() || [])
+            : [];
+
+        const paresEmbargos = pecasAgrupadas.filter(p =>
+            p &&
+            p.completa &&
+            !p.invalida &&
+            p.inicio &&
+            p.fim &&
+            p.docTipo === 'embargos' &&
+            Object.prototype.hasOwnProperty.call(POLO_EMBARGOS_PARA_ATALHO, p.polo)
+        );
+
+        const atribuicoes = new Map();
+        const iniciosUsados = new Set();
+
+        // CAMADA 1: Peças Gerais (Alfinete) x Sumário PJe por sobreposição (prioridade máxima)
+        if (_embargosDeclaracao.length > 0 && paresEmbargos.length > 0) {
+            const candidatos = [];
+            paresEmbargos.forEach(p => {
+                const pagIni = Number(p.inicio.pagina);
+                const pagFim = Number(p.fim.pagina);
+                if (!Number.isInteger(pagIni) || !Number.isInteger(pagFim) || pagIni <= 0 || pagFim <= 0) return;
+
+                const pinMin = Math.min(pagIni, pagFim);
+                const pinMax = Math.max(pagIni, pagFim);
+                const atalhoKey = POLO_EMBARGOS_PARA_ATALHO[p.polo];
+
+                _embargosDeclaracao.forEach(emb => {
+                    const embFim = (Number.isInteger(emb.fim) && emb.fim >= emb.inicio) ? emb.fim : emb.inicio;
+                    const overlap = Math.min(pinMax, embFim) - Math.max(pinMin, emb.inicio) + 1;
+                    if (overlap > 0) {
+                        candidatos.push({
+                            docTipo: p.docTipo,
+                            polo: p.polo,
+                            atalhoKey,
+                            emb,
+                            overlap,
+                            distInicio: Math.abs(emb.inicio - pinMin)
+                        });
+                    }
+                });
+            });
+
+            candidatos.sort((a, b) => {
+                if (b.overlap !== a.overlap) return b.overlap - a.overlap;
+                if (a.distInicio !== b.distInicio) return a.distInicio - b.distInicio;
+                if (opts && opts.poloFoco) {
+                    const aFoco = a.polo === opts.poloFoco ? 0 : 1;
+                    const bFoco = b.polo === opts.poloFoco ? 0 : 1;
+                    if (aFoco !== bFoco) return aFoco - bFoco;
+                }
+                return a.emb.inicio - b.emb.inicio;
+            });
+
+            candidatos.forEach(c => {
+                if (atribuicoes.has(c.atalhoKey)) return;
+                if (iniciosUsados.has(c.emb.inicio)) return;
+                atribuicoes.set(c.atalhoKey, { ...c.emb, origem: 'sumario' });
+                iniciosUsados.add(c.emb.inicio);
+            });
+        }
+
+        // CAMADA 2: Cruzamento 1-para-1 com atalho não-customizado do ShortcutManager (sem Alfinete)
+        if (_embargosDeclaracao.length > 0 && window.ShortcutManager && typeof ShortcutManager.getState === 'function') {
+            const shortcutState = ShortcutManager.getState() || {};
+            const candidatosPorEmbargo = new Map();
+
+            chavesEmbargos.forEach(atalhoKey => {
+                if (atribuicoes.has(atalhoKey)) return;
+                const cfg = shortcutState[atalhoKey];
+                if (!cfg || (typeof cfg === 'object' && cfg.isCustom)) return;
+
+                const page = (typeof cfg === 'number') ? cfg : cfg.page;
+                if (!Number.isInteger(page) || page <= 0) return;
+
+                const matches = _embargosDeclaracao.filter(emb =>
+                    !iniciosUsados.has(emb.inicio) &&
+                    Number.isInteger(emb.fim) &&
+                    page >= emb.inicio &&
+                    page <= emb.fim
+                );
+                if (matches.length !== 1) return;
+
+                const emb = matches[0];
+                if (!candidatosPorEmbargo.has(emb.inicio)) {
+                    candidatosPorEmbargo.set(emb.inicio, []);
+                }
+                candidatosPorEmbargo.get(emb.inicio).push({ atalhoKey, emb });
+            });
+
+            candidatosPorEmbargo.forEach((lista, embInicio) => {
+                if (lista.length !== 1) return; // Rejeita ambiguidade se 2 polos apontarem ao mesmo embargo
+                const { atalhoKey, emb } = lista[0];
+                atribuicoes.set(atalhoKey, { ...emb, origem: 'atalho' });
+                iniciosUsados.add(embInicio);
+            });
+        }
+
+        // CAMADA 3: Fallback direto para o par completo de Peças Gerais (quando o sumário não classificou)
+        paresEmbargos.forEach(p => {
+            const atalhoKey = POLO_EMBARGOS_PARA_ATALHO[p.polo];
+            if (atribuicoes.has(atalhoKey)) return;
+
+            const pagIni = Number(p.inicio.pagina);
+            const pagFim = Number(p.fim.pagina);
+            if (!Number.isInteger(pagIni) || !Number.isInteger(pagFim) || pagIni <= 0 || pagFim < pagIni) return;
+            if (totalPagsAtual > 0 && pagFim > totalPagsAtual) return;
+
+            atribuicoes.set(atalhoKey, {
+                inicio: pagIni,
+                fim: pagFim,
+                fimEstimado: false,
+                origem: 'alfinete'
+            });
+        });
+
+        let atualizouIntervalo = false;
+        const paraPreencher = {};
+
+        chavesEmbargos.forEach(atalhoKey => {
+            const iv = atribuicoes.get(atalhoKey) || null;
+            const novoIv = iv ? _sanitizarIntervalo(iv) : null;
+            if (!_intervalosIguais(_intervalos[atalhoKey], novoIv)) {
+                _intervalos[atalhoKey] = novoIv;
+                atualizouIntervalo = true;
+            }
+            if (novoIv && permitirAutoPreencher) {
+                paraPreencher[atalhoKey] = novoIv.inicio;
+            }
+        });
+
+        const preenchidos = [];
+        if (permitirAutoPreencher && window.ShortcutManager && Object.keys(paraPreencher).length > 0) {
+            const tiposPreenchidos = ShortcutManager.preencherSeVazio(paraPreencher);
+            tiposPreenchidos.forEach(type => {
+                preenchidos.push({
+                    type,
+                    rotulo: ShortcutManager.getBaseRotulo(type),
+                    page: paraPreencher[type]
+                });
+            });
+        }
+
+        if ((atualizouIntervalo || preenchidos.length > 0) && opts.atualizarUI !== false) {
+            atualizarEstadoNavegacao(null, true);
+        }
+
+        return { preenchidos, atualizouIntervalo, vinculadosSumario: iniciosUsados.size };
+    }
+
+    function obterPecaAtiva(pageNum) {
+        if (!Number.isInteger(pageNum) || pageNum <= 0) return null;
+
+        const escolherMelhor = (atual, candidato) => {
+            if (!atual) return candidato;
+            if (candidato.prioridade !== atual.prioridade) {
+                return candidato.prioridade < atual.prioridade ? candidato : atual;
+            }
+            if (candidato.span !== atual.span) {
+                return candidato.span < atual.span ? candidato : atual;
+            }
+            return candidato.inicio > atual.inicio ? candidato : atual;
+        };
+
+        let melhor = null;
+
+        // Prioridade 1: Peças vinculadas aos botões flutuantes do painel ED (pulso ativo)
+        for (let i = 0; i < PECAS_PRINCIPAIS.length; i++) {
+            const type = PECAS_PRINCIPAIS[i];
+            const iv = _intervalos[type];
+            if (!iv || !Number.isInteger(iv.fim) || iv.fim < iv.inicio) continue;
+            if (pageNum < iv.inicio || pageNum > iv.fim) continue;
+
+            let rotulo = (window.ShortcutManager && typeof ShortcutManager.getBaseRotulo === 'function')
+                ? ShortcutManager.getBaseRotulo(type)
+                : type;
+            if (type === 'acordao' && iv.subtipo === 'sentenca') {
+                rotulo = 'Sentença Embargada';
+            } else if (type === 'acordao' && iv.subtipo === 'embargos') {
+                rotulo = 'Decisão de Embargos';
+            }
+
+            melhor = escolherMelhor(melhor, {
+                prioridade: 1,
+                type,
+                fabKey: type,
+                rotulo,
+                inicio: iv.inicio,
+                fim: iv.fim,
+                span: iv.fim - iv.inicio
+            });
+        }
+
+        if (melhor) {
+            return {
+                type: melhor.type,
+                fabKey: melhor.fabKey,
+                rotulo: melhor.rotulo,
+                inicio: melhor.inicio,
+                fim: melhor.fim
+            };
+        }
+
+        // Prioridade 2: Demais peças relevantes do processo (navegação Início/Fim sem falso pulso)
+        for (let i = 0; i < _embargosDeclaracao.length; i++) {
+            const emb = _embargosDeclaracao[i];
+            if (!emb || !Number.isInteger(emb.fim) || emb.fim < emb.inicio) continue;
+            if (pageNum < emb.inicio || pageNum > emb.fim) continue;
+            melhor = escolherMelhor(melhor, {
+                prioridade: 2,
+                type: 'embargosDeclaracao',
+                fabKey: null,
+                rotulo: 'Embargos de Declaração',
+                inicio: emb.inicio,
+                fim: emb.fim,
+                span: emb.fim - emb.inicio
+            });
+        }
+
+        for (let i = 0; i < _decisoes.length; i++) {
+            const dec = _decisoes[i];
+            if (!dec || !Number.isInteger(dec.fim) || dec.fim < dec.inicio) continue;
+            if (pageNum < dec.inicio || pageNum > dec.fim) continue;
+            melhor = escolherMelhor(melhor, {
+                prioridade: 2,
+                type: `decisao:${dec.subtipo}`,
+                fabKey: null,
+                rotulo: ROTULOS_DECISAO[dec.subtipo] || 'Decisão',
+                inicio: dec.inicio,
+                fim: dec.fim,
+                span: dec.fim - dec.inicio
+            });
+        }
+
+        for (let i = 0; i < _recursosOrdinarios.length; i++) {
+            const rec = _recursosOrdinarios[i];
+            if (!rec || !Number.isInteger(rec.fim) || rec.fim < rec.inicio) continue;
+            if (pageNum < rec.inicio || pageNum > rec.fim) continue;
+            melhor = escolherMelhor(melhor, {
+                prioridade: 2,
+                type: 'recursoOrdinario',
+                fabKey: null,
+                rotulo: 'Recurso Ordinário',
+                inicio: rec.inicio,
+                fim: rec.fim,
+                span: rec.fim - rec.inicio
+            });
+        }
+
+        for (let i = 0; i < _contestacoes.length; i++) {
+            const c = _contestacoes[i];
+            if (!c || !Number.isInteger(c.fim) || c.fim < c.inicio) continue;
+            if (pageNum < c.inicio || pageNum > c.fim) continue;
+            melhor = escolherMelhor(melhor, {
+                prioridade: 2,
+                type: 'contestacaoExtra',
+                fabKey: null,
+                rotulo: 'Contestação',
+                inicio: c.inicio,
+                fim: c.fim,
+                span: c.fim - c.inicio
+            });
+        }
+
+        return melhor
+            ? { type: melhor.type, fabKey: null, rotulo: melhor.rotulo, inicio: melhor.inicio, fim: melhor.fim }
+            : null;
+    }
+
+    function sincronizarPulsoAtivo() {
+        if (!window.ShortcutManager || typeof ShortcutManager.getFabId !== 'function') return;
+
+        PECAS_PRINCIPAIS.forEach(type => {
+            const btn = document.getElementById(ShortcutManager.getFabId(type));
+            if (btn) btn.classList.remove('is-reading-piece');
+        });
+
+        const activeTab = document.body.dataset.activeTab || 'leitura';
+        const temPdf = Boolean(window.PdfEngine && PdfEngine.getPdfDoc());
+        if (activeTab !== 'leitura' || !temPdf || !_ultimaPecaAtivaFabKey) return;
+
+        const shortcutState = typeof ShortcutManager.getState === 'function'
+            ? ShortcutManager.getState()
+            : null;
+        const cfgAtivo = shortcutState ? shortcutState[_ultimaPecaAtivaFabKey] : null;
+        const temPagina = typeof cfgAtivo === 'number' ? cfgAtivo > 0 : Boolean(cfgAtivo?.page);
+        if (shortcutState && (cfgAtivo?.isCustom || !temPagina)) return;
+
+        const btnAtivo = document.getElementById(ShortcutManager.getFabId(_ultimaPecaAtivaFabKey));
+        if (btnAtivo) {
+            btnAtivo.classList.add('is-reading-piece');
+        }
+    }
+
+    function atualizarEstadoNavegacao(pageNum = null, forcar = false) {
+        const btnTop = document.getElementById('btn-scroll-top');
+        const btnBot = document.getElementById('btn-scroll-bottom');
+        if (!btnTop || !btnBot) return;
+
+        const activeTab = document.body.dataset.activeTab || 'leitura';
+
+        if (activeTab === 'historico') {
+            [btnTop, btnBot].forEach(btn => {
+                btn.classList.remove('is-piece-inactive', 'is-piece-active');
+                btn.removeAttribute('aria-disabled');
+                btn.removeAttribute('data-tooltip');
+            });
+            btnTop.title = 'Voltar ao Topo';
+            btnBot.title = 'Ir para o Final';
+
+            _ultimaPecaAtivaFabKey = null;
+            sincronizarPulsoAtivo();
+            _ultimoCacheUI = 'historico';
+
+            if (typeof checkScrollFabState === 'function') {
+                checkScrollFabState();
+            }
+            return;
+        }
+
+        const pdfDoc = window.PdfEngine ? PdfEngine.getPdfDoc() : null;
+        if (!pdfDoc) {
+            if (!forcar && _ultimoCacheUI === 'leitura:sem-pdf') return;
+            [btnTop, btnBot].forEach(btn => {
+                btn.classList.remove('is-piece-inactive', 'is-piece-active');
+                btn.removeAttribute('aria-disabled');
+                btn.removeAttribute('data-tooltip');
+                btn.classList.add('is-hidden');
+            });
+            btnTop.title = 'Voltar ao Topo';
+            btnBot.title = 'Ir para o Final';
+            _ultimaPecaAtivaFabKey = null;
+            sincronizarPulsoAtivo();
+            _ultimoCacheUI = 'leitura:sem-pdf';
+            return;
+        }
+
+        const paginaAtual = (Number.isInteger(pageNum) && pageNum > 0)
+            ? pageNum
+            : (PdfEngine.getCurrentPage() || 1);
+        const totalPags = pdfDoc.numPages || _totalPaginasPdf || 1;
+
+        if (!_analisado) {
+            const cacheKey = 'leitura:analisando';
+            if (!forcar && _ultimoCacheUI === cacheKey) return;
+            _ultimoCacheUI = cacheKey;
+            _ultimaPecaAtivaFabKey = null;
+
+            [btnTop, btnBot].forEach(btn => {
+                btn.classList.remove('is-hidden', 'is-piece-active');
+                btn.classList.add('is-piece-inactive');
+                btn.setAttribute('aria-disabled', 'true');
+                btn.title = '';
+                btn.setAttribute('data-tooltip', 'Analisando sumário do processo...');
+            });
+            sincronizarPulsoAtivo();
+            return;
+        }
+
+        if (!_encontrado) {
+            const noTopo = paginaAtual <= 1;
+            const noFim = totalPags <= 1 || paginaAtual >= totalPags;
+            const pecaFallback = obterPecaAtiva(paginaAtual);
+            const fabFallback = pecaFallback ? pecaFallback.fabKey : null;
+            const cacheKey = `leitura:legado:${noTopo ? 1 : 0}:${noFim ? 1 : 0}:${fabFallback || 'none'}`;
+            if (!forcar && _ultimoCacheUI === cacheKey) return;
+            _ultimoCacheUI = cacheKey;
+            _ultimaPecaAtivaFabKey = fabFallback;
+
+            [btnTop, btnBot].forEach(btn => {
+                btn.classList.remove('is-piece-inactive');
+                btn.removeAttribute('aria-disabled');
+                btn.classList.add('is-piece-active');
+                btn.title = '';
+            });
+            btnTop.classList.toggle('is-hidden', noTopo);
+            btnBot.classList.toggle('is-hidden', noFim);
+            btnTop.setAttribute('data-tooltip', 'Voltar ao Topo do PDF\n[Alt+PgUp]');
+            btnBot.setAttribute('data-tooltip', 'Ir para o Final do PDF\n[Alt+PgDn]');
+
+            sincronizarPulsoAtivo();
+            return;
+        }
+
+        const peca = obterPecaAtiva(paginaAtual);
+        const cacheKey = peca
+            ? `leitura:${peca.type}:${peca.fabKey || 'none'}:${peca.inicio}-${peca.fim}`
+            : 'leitura:fora';
+
+        if (!forcar && _ultimoCacheUI === cacheKey) {
+            return;
+        }
+
+        _ultimoCacheUI = cacheKey;
+        _ultimaPecaAtivaFabKey = peca ? peca.fabKey : null;
+
+        btnTop.classList.remove('is-hidden');
+        btnBot.classList.remove('is-hidden');
+
+        if (peca) {
+            const labelIni = typeof PdfEngine.getDisplayLabel === 'function'
+                ? PdfEngine.getDisplayLabel(peca.inicio)
+                : peca.inicio;
+            const labelFim = typeof PdfEngine.getDisplayLabel === 'function'
+                ? PdfEngine.getDisplayLabel(peca.fim)
+                : peca.fim;
+
+            [btnTop, btnBot].forEach(btn => {
+                btn.classList.remove('is-piece-inactive');
+                btn.removeAttribute('aria-disabled');
+                btn.classList.add('is-piece-active');
+                btn.title = '';
+            });
+
+            btnTop.setAttribute('data-tooltip', `Início: ${peca.rotulo} (fl. ${labelIni})\n[Alt+PgUp]`);
+            btnBot.setAttribute('data-tooltip', `Fim: ${peca.rotulo} (fl. ${labelFim})\n[Alt+PgDn]`);
+        } else {
+            [btnTop, btnBot].forEach(btn => {
+                btn.classList.remove('is-piece-active');
+                btn.classList.add('is-piece-inactive');
+                btn.setAttribute('aria-disabled', 'true');
+                btn.title = '';
+            });
+
+            btnTop.setAttribute('data-tooltip', 'Fora das peças principais\nUse Ctrl+Home para o topo do PDF');
+            btnBot.setAttribute('data-tooltip', 'Fora das peças principais\nUse Ctrl+End para o final do PDF');
+        }
+
+        sincronizarPulsoAtivo();
+    }
+
+    function irParaInicioPeca() {
+        if ((document.body.dataset.activeTab || 'leitura') !== 'leitura') return false;
+        const pdfDoc = window.PdfEngine ? PdfEngine.getPdfDoc() : null;
+        if (!pdfDoc) return false;
+
+        if (isModoLegado()) {
+            PdfEngine.goToPage(1);
+            return true;
+        }
+
+        const peca = obterPecaAtiva(PdfEngine.getCurrentPage());
+        if (!peca) return false;
+        PdfEngine.goToPage(peca.inicio);
+        return true;
+    }
+
+    function irParaFimPeca() {
+        if ((document.body.dataset.activeTab || 'leitura') !== 'leitura') return false;
+        const pdfDoc = window.PdfEngine ? PdfEngine.getPdfDoc() : null;
+        if (!pdfDoc) return false;
+
+        if (isModoLegado()) {
+            PdfEngine.goToPage(pdfDoc.numPages);
+            return true;
+        }
+
+        const peca = obterPecaAtiva(PdfEngine.getCurrentPage());
+        if (!peca) return false;
+        PdfEngine.goToPage(peca.fim);
+        return true;
+    }
+
+    return {
+        PECAS_PRINCIPAIS,
+        POLO_EMBARGOS_PARA_ATALHO,
+        isModoLegado,
+        getState,
+        setState,
+        reset,
+        marcarFalhaAnalise,
+        precisaReanalisar,
+        iniciarTokenAnalise,
+        isTokenValido,
+        aplicarResultadoSumario,
+        reconciliarEmbargosComAlfinete,
+        obterPecaAtiva,
+        sincronizarPulsoAtivo,
+        atualizarEstadoNavegacao,
+        irParaInicioPeca,
+        irParaFimPeca
     };
 })();
 
@@ -951,6 +2858,79 @@ window.PaginadorLayoutManager = (function() {
     return { init, recalcular, destroy };
 })();
 
+function _analisarSumarioPjeSeNecessario(modo = 'novo', pdfHashOverride = null) {
+    if (!window.PdfEngine || !window.PecaContextManager) return;
+    const pdfDoc = PdfEngine.getPdfDoc();
+    if (!pdfDoc) return;
+
+    const isRetomada = (modo === 'retomada');
+    const isSubstituicao = (modo === 'substituicao');
+
+    const pdfHash = pdfHashOverride
+        || (window.BackupManager && typeof BackupManager.getPdfHash === 'function'
+            ? BackupManager.getPdfHash()
+            : (window.BackupManager && typeof BackupManager.getMetadadosPdf === 'function'
+                ? BackupManager.getMetadadosPdf()?.pdfHash || null
+                : null));
+    const numPages = pdfDoc.numPages || 0;
+
+    if (isRetomada && !PecaContextManager.precisaReanalisar(pdfHash, numPages)) {
+        const resEmb = PecaContextManager.reconciliarEmbargosComAlfinete();
+        PecaContextManager.atualizarEstadoNavegacao(PdfEngine.getCurrentPage(), true);
+        if (resEmb && (resEmb.preenchidos.length > 0 || resEmb.atualizouIntervalo) && typeof salvarBackupAutomatico === 'function') {
+            salvarBackupAutomatico();
+        }
+        return;
+    }
+
+    if (!window.PjeParser || typeof PjeParser.analisarSumario !== 'function') {
+        PecaContextManager.marcarFalhaAnalise(numPages);
+        return;
+    }
+
+    if (!isRetomada && !isSubstituicao) {
+        exibirToast('Analisando sumário do processo em segundo plano...', 'aviso');
+    }
+
+    const token = PecaContextManager.iniciarTokenAnalise();
+    PecaContextManager.atualizarEstadoNavegacao(PdfEngine.getCurrentPage(), true);
+
+    PjeParser.analisarSumario(pdfDoc)
+        .then(async (resultado) => {
+            if (!PecaContextManager.isTokenValido(token, pdfDoc)) return;
+
+            const { preenchidos, embargosSemVinculo } = PecaContextManager.aplicarResultadoSumario(resultado, pdfHash);
+
+            if (window.ShortcutManager) {
+                ShortcutManager.toggleVisibility(
+                    document.body.dataset.activeTab === 'leitura' && Boolean(PdfEngine.getPdfDoc())
+                );
+            }
+
+            if (typeof salvarBackupAutomatico === 'function') {
+                await salvarBackupAutomatico();
+            }
+
+            if (preenchidos.length > 0) {
+                const rotulos = preenchidos.map(p => p.rotulo).join(', ');
+                const dicaEmb = (!isRetomada && !isSubstituicao && embargosSemVinculo > 0)
+                    ? ` (${embargosSemVinculo} embargo(s) detectado(s) — marque em Peças Gerais no Alfinete para identificar as partes).`
+                    : '.';
+                exibirToast(`Atalhos preenchidos automaticamente: ${rotulos}${dicaEmb}`, 'sucesso');
+            } else if (!isRetomada && !isSubstituicao && embargosSemVinculo > 0) {
+                exibirToast(`${embargosSemVinculo} embargo(s) de declaração detectado(s); marque-os em Peças Gerais no Alfinete para identificar as partes.`, 'info');
+            } else if (!isRetomada && !isSubstituicao && !resultado.encontrado) {
+                exibirToast('Sumário PJe não encontrado. Botões mantidos em navegação global do PDF.', 'aviso');
+            }
+        })
+        .catch(e => {
+            console.warn('[Juris Notes ED] Erro não-bloqueante no Parser PJe:', e);
+            if (PecaContextManager.isTokenValido(token, pdfDoc)) {
+                PecaContextManager.marcarFalhaAnalise(numPages);
+            }
+        });
+}
+
 /* ================================================
    INICIALIZAÇÃO E INJEÇÃO DE DEPENDÊNCIAS
    ================================================ */
@@ -1069,6 +3049,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     if (typeof salvarBackupAutomatico === 'function') {
                         await salvarBackupAutomatico();
                     }
+                    _analisarSumarioPjeSeNecessario('substituicao', info.hash || null);
                     return;
                 }
 
@@ -1106,6 +3087,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     if (window.ThesisGuard && typeof ThesisGuard.inspecionarSessaoRestaurada === 'function') {
                         ThesisGuard.inspecionarSessaoRestaurada(topicos);
                     }
+                    _analisarSumarioPjeSeNecessario('retomada', info.hash || null);
                     return;
                 }
 
@@ -1122,25 +3104,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 document.getElementById('backup-modal-backdrop').style.display = 'block';
                 document.getElementById('modal-ativar-backup').style.display = 'flex';
 
-                if (window.PjeParser && window.PdfEngine && PdfEngine.getPdfDoc()) {
-                    exibirToast('Analisando sumário do processo em segundo plano...', 'aviso');
-                    PjeParser.mapearAtalhos(PdfEngine.getPdfDoc())
-                        .then(async (atalhos) => {
-                            if (atalhos.sentenca) {
-                                window.ShortcutManager.setState({
-                                    acordao: atalhos.sentenca || null
-                                });
-                                window.ShortcutManager.toggleVisibility(true);
-                                if (typeof salvarBackupAutomatico === 'function') {
-                                    await salvarBackupAutomatico();
-                                }
-                                exibirToast('Atalho do Acórdão Embargado preenchido automaticamente!', 'sucesso');
-                            } else {
-                                exibirToast('Análise concluída: Sumário padrão não encontrado.', 'aviso');
-                            }
-                        })
-                        .catch(e => console.warn('[Juris Notes] Erro não-bloqueante no Parser PJe:', e));
-                }
+                _analisarSumarioPjeSeNecessario('novo', info.hash || null);
             }
         });
     }
@@ -1153,6 +3117,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (window.AudioManager) AudioManager.init({ getTopicos: () => topicos, exibirToast, salvarAnotacao });
     if (window.ExportManager) ExportManager.init({ getTopicos: () => topicos, exibirToast, getActiveTabId: () => TopicsManager.getActiveTabId() });
     if (window.ShortcutManager) window.ShortcutManager.init(); // <-- INICIALIZA O ICON REGISTRY E EVENTOS
+    if (window.FavoritosPanelManager) window.FavoritosPanelManager.init();
 
     const historyContainer = document.getElementById('history-container');
     if (historyContainer) historyContainer.addEventListener('scroll', checkScrollFabState, { passive: true });
@@ -1161,7 +3126,6 @@ document.addEventListener("DOMContentLoaded", () => {
     if (pdfContainer) {
         const PROTOCOLOS_EXTERNOS_SEGUROS = new Set(['http:', 'https:', 'mailto:']);
 
-        pdfContainer.addEventListener('scroll', checkScrollFabState, { passive: true });
         pdfContainer.addEventListener('click', (e) => {
             const linkAncorado = e.target.closest('.linkAnnotation a');
             if (!linkAncorado || e.defaultPrevented) return;
@@ -1189,6 +3153,26 @@ document.addEventListener("DOMContentLoaded", () => {
             e.preventDefault();
         }, false); // Bubble phase: executa APÓS o handler nativo do PDF.js no elemento <a>
     }
+
+    document.addEventListener('keydown', (e) => {
+        if (!e.altKey || e.ctrlKey || e.shiftKey || e.metaKey || e.repeat) return;
+        if (e.key !== 'PageUp' && e.key !== 'PageDown') return;
+        if ((document.body.dataset.activeTab || 'leitura') !== 'leitura') return;
+        if (!window.PdfEngine?.getPdfDoc?.()) return;
+
+        const el = document.activeElement;
+        if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
+
+        const modalAberto = Array.from(
+            document.querySelectorAll('.crop-wizard-popup, .fechavel-por-esc, .text-edit-modal, #classification-popup, [role="dialog"], [role="alertdialog"], .safe-cut-backdrop')
+        ).some(m => m.style.display === 'flex' || m.style.display === 'block' || m.classList.contains('is-active'));
+        if (modalAberto) return;
+
+        e.preventDefault();
+        if (!window.PecaContextManager) return;
+        if (e.key === 'PageUp') PecaContextManager.irParaInicioPeca();
+        else PecaContextManager.irParaFimPeca();
+    });
 
     SplashScreenManager.hideInitialLoad();
 });
@@ -1266,6 +3250,9 @@ function atualizarControlesVisualizacaoPagina(state) {
     }
     if (btnResetAll) {
         btnResetAll.style.display = temAlteracao ? 'inline-flex' : 'none';
+    }
+    if (window.PecaContextManager) {
+        window.PecaContextManager.atualizarEstadoNavegacao(state?.pageNum);
     }
 }
 
@@ -1382,12 +3369,22 @@ function trocarAba(aba) {
     const fabContainer = document.getElementById('scroll-fab-container');
     if (fabContainer) {
         fabContainer.style.display = 'flex';
-        setTimeout(checkScrollFabState, 60);
     }
 
     if (window.ShortcutManager) {
-        const temPdf = (window.PdfEngine && PdfEngine.getPdfDoc());
+        const temPdf = Boolean(window.PdfEngine && PdfEngine.getPdfDoc());
         window.ShortcutManager.toggleVisibility(aba === 'leitura' && temPdf);
+    }
+
+    if (aba === 'historico') {
+        if (window.PecaContextManager) {
+            window.PecaContextManager.atualizarEstadoNavegacao(null, true);
+        }
+        if (fabContainer) {
+            setTimeout(checkScrollFabState, 60);
+        }
+    } else if (window.PecaContextManager) {
+        window.PecaContextManager.atualizarEstadoNavegacao(null, true);
     }
 
     if (window.AudioManager && typeof window.AudioManager.onTabChange === 'function') {
@@ -1403,6 +3400,10 @@ function trocarAba(aba) {
 }
 
 function checkScrollFabState() {
+    if (document.body.dataset.activeTab === 'leitura') {
+        if (window.PecaContextManager) window.PecaContextManager.atualizarEstadoNavegacao();
+        return;
+    }
     const hc     = getActiveScrollContainer();
     const btnTop = document.getElementById('btn-scroll-top');
     const btnBot = document.getElementById('btn-scroll-bottom');
@@ -1417,11 +3418,19 @@ function checkScrollFabState() {
 }
 
 function rolarParaTopo() {
+    if (document.body.dataset.activeTab === 'leitura') {
+        window.PecaContextManager?.irParaInicioPeca();
+        return;
+    }
     const hc = getActiveScrollContainer();
     if (hc) hc.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function rolarParaFinal() {
+    if (document.body.dataset.activeTab === 'leitura') {
+        window.PecaContextManager?.irParaFimPeca();
+        return;
+    }
     const hc = getActiveScrollContainer();
     if (hc) hc.scrollTo({ top: hc.scrollHeight, behavior: 'smooth' });
 }
@@ -1472,6 +3481,9 @@ function habilitarFerramentasDeTrabalho() {
         window.ShortcutManager.toggleVisibility(true);
         window.ShortcutManager.updateUI();
     }
+    if (window.PecaContextManager) {
+        window.PecaContextManager.atualizarEstadoNavegacao(null, true);
+    }
 
     if (window.TopicsManager && typeof TopicsManager.atualizarEstadoFerramentasVolume === 'function') {
         TopicsManager.atualizarEstadoFerramentasVolume();
@@ -1516,12 +3528,14 @@ function encerrarSessao() {
     if (window.PdfEngine) window.PdfEngine.encerrar();
     if (window.GeneralPinsManager) window.GeneralPinsManager.reset();
     BackupManager.encerrar();
+    if (window.PecaContextManager) window.PecaContextManager.reset();
     if (window.ContratoManager) {
         if (typeof window.ContratoManager.fecharModal === 'function') window.ContratoManager.fecharModal({ silencioso: true });
         if (typeof window.ContratoManager.setDados === 'function') window.ContratoManager.setDados(null);
         if (typeof window.ContratoManager.setConfronto === 'function') window.ContratoManager.setConfronto(null);
     }
     if (window.ShortcutManager) window.ShortcutManager.reset();
+    if (window.FavoritosPanelManager) window.FavoritosPanelManager.reset();
     window.atualizarVisibilidadeBotaoExportar();
 
     if (window.BalancaManager) {
@@ -1637,7 +3651,8 @@ async function salvarBackupAutomatico() {
 
 async function novoProcesso(event) {
     const temMarcosGeraisAtivos = Boolean(window.GeneralPinsManager && GeneralPinsManager.getMarcos().length > 0);
-    if ((topicos.length > 0 || temMarcosGeraisAtivos || (window.PdfEngine && PdfEngine.getPdfDoc())) && !modoRetomada) {
+    const temFavoritosAtivos = Boolean(window.FavoritosPanelManager && FavoritosPanelManager.getState().length > 0);
+    if ((topicos.length > 0 || temMarcosGeraisAtivos || temFavoritosAtivos || (window.PdfEngine && PdfEngine.getPdfDoc())) && !modoRetomada) {
         const continuar = confirm('Iniciar um novo processo irá apagar as anotações em memória não salvas.\nDeseja continuar?');
         if (!continuar) {
             event.target.value = '';
@@ -1648,12 +3663,14 @@ async function novoProcesso(event) {
         if (window.GeneralPinsManager) window.GeneralPinsManager.reset();
         topicos = [];
         BackupManager.encerrar();
+        if (window.PecaContextManager) window.PecaContextManager.reset();
         if (window.ContratoManager) {
             if (typeof window.ContratoManager.fecharModal === 'function') window.ContratoManager.fecharModal({ silencioso: true });
             if (typeof window.ContratoManager.setDados === 'function') window.ContratoManager.setDados(null);
             if (typeof window.ContratoManager.setConfronto === 'function') window.ContratoManager.setConfronto(null);
         }
         if (window.ShortcutManager) window.ShortcutManager.reset();
+        if (window.FavoritosPanelManager) window.FavoritosPanelManager.reset();
         renderizarTopicos();
         window.atualizarVisibilidadeBotaoExportar();
         atualizarStatusBackup('Aguardando...');
@@ -1913,20 +3930,40 @@ window.JurisIndexUtils = (function() {
     };
 })();
 
-function identificarFaseMetodologica(docNome) {
-    if (!docNome) return 4; 
-    if (typeof DOC_CONFIG !== 'undefined') {
-        const conf = DOC_CONFIG.find(d => d.label === docNome);
+function identificarFaseMetodologica(docNome, docBase = null) {
+    // 1. Busca O(1) via DocCatalog (prioriza docBase para documentos manuais)
+    if (window.DocCatalog && typeof window.DocCatalog.resolver === 'function') {
+        const conf = window.DocCatalog.resolver({ documento: docNome, docBase });
+        if (conf) return conf.fase;
+    } else if (Array.isArray(window.DOC_CONFIG)) {
+        const buscar = (chave) => {
+            if (!chave) return null;
+            const upper = String(chave).trim().toUpperCase();
+            return window.DOC_CONFIG.find(d => String(d.label || '').trim().toUpperCase() === upper) || null;
+        };
+        const conf = buscar(docBase) || buscar(docNome);
         if (conf) return conf.fase;
     }
-    const upper = docNome.toUpperCase();
-    
-    // Regex e Lógica blindada contra colisão de ED vs Sentença
+
+    const alvo = docBase || docNome;
+    if (!alvo) return 4;
+
+    // 2. Fallback de Segurança e Retrocompatibilidade (Backups antigos — Semântica ED)
+    const upper = String(alvo).toUpperCase();
+
+    // Avalia LAUDO e DESPACHO antes de IMPUGNAÇÃO/DECISÃO para evitar falsos desvios de fase
+    if (upper.includes('LAUDO') || upper.includes('DESPACHO')) return 4;
     if (upper.includes('SENTENÇA') || upper.includes('ACÓRDÃO') || upper.includes('DECISÃO')) return 3;
-    if (upper.includes('EMBARGOS') || upper.includes('CONTRAMINUTA')) return 1; // Embargos só cai aqui se NÃO contiver Sentença/Acórdão
-    if (upper.includes('RECURSO') || upper.includes('CONTRARRAZÕES')) return 2; // Passa a ser Fase 2
-    if (upper.includes('INICIAL') || upper.includes('CONTEST') || upper.includes('IMPUGNAÇÃO')) return 2;
-    return 4; 
+    if (upper.includes('AGRAVO')) return 2; // Agravo de Petição e Contraminuta (ao Agravo) pertencem à Fase 2 no ED
+    if (upper.includes('EMBARGOS') || upper.includes('CONTRAMINUTA')) return 1;
+    if (
+        upper.includes('RECURSO') || upper.includes('CONTRARRAZÕES') ||
+        upper.includes('INICIAL') || upper.includes('CONTEST') ||
+        upper.includes('RECONVEN') || upper.includes('RAZÕES FINAIS') || upper.includes('RAZOES FINAIS') ||
+        upper.includes('IMPUGNAÇÃO') || upper.includes('TÍTULO') || upper.includes('CÁLCULOS')
+    ) return 2;
+
+    return 4;
 }
 
 /**
@@ -1959,7 +3996,27 @@ window.excluirMarcadorExtracao = function(topicoId, docTipo, fronteira, polo = '
     });
 };
 
-async function salvarAnotacao(tipo, conteudo, documento, polo, topicoId, comentario = '', targetParentIndex = null, anchorPageOverride = null, vicioAlegado = null) {
+/**
+ * Salva anotação como Nova Ideia ou agrupada em Ideia existente.
+ * Compatível com chamadas posicionais legadas (ex.: AudioManager injetado no DOMContentLoaded)
+ * e com objeto de opções no 7º parâmetro: { targetParentIndex, anchorPageOverride, vicioAlegado, docBase }.
+ */
+async function salvarAnotacao(
+    tipo, conteudo, documento, polo, topicoId,
+    comentario = '', targetOrOptions = null, anchorPageOverride = null, vicioAlegado = null
+) {
+    const isOptsObj = (targetOrOptions !== null && typeof targetOrOptions === 'object');
+    const targetParentIndex = isOptsObj ? (targetOrOptions.targetParentIndex ?? null) : targetOrOptions;
+    const resolvedAnchorPage = isOptsObj
+        ? (targetOrOptions.anchorPageOverride ?? anchorPageOverride)
+        : anchorPageOverride;
+    const resolvedVicioAlegado = isOptsObj
+        ? (targetOrOptions.vicioAlegado ?? vicioAlegado)
+        : vicioAlegado;
+    const docBase = (isOptsObj && typeof targetOrOptions.docBase === 'string' && targetOrOptions.docBase.trim())
+        ? targetOrOptions.docBase.trim()
+        : null;
+
     const capturedHighlights = (tipo === 'texto' || tipo === 'imagem') && _tempHighlightState.rects 
         ? structuredClone(_tempHighlightState.rects) : null;
     const capturedPagina = _tempHighlightState.paginaFisica;
@@ -1967,7 +4024,7 @@ async function salvarAnotacao(tipo, conteudo, documento, polo, topicoId, comenta
     const topicoAlvo = topicos.find(t => t.id === topicoId);
     if (!topicoAlvo) return;
 
-    const pageTarget = anchorPageOverride || (capturedPagina ? capturedPagina : (window.PdfEngine ? PdfEngine.getCurrentPage() : 1));
+    const pageTarget = resolvedAnchorPage || (capturedPagina ? capturedPagina : (window.PdfEngine ? PdfEngine.getCurrentPage() : 1));
     let metaDaPagina = { pjeId: null, flsNum: null };
     
     if (window.PdfEngine) {
@@ -2005,8 +4062,13 @@ async function salvarAnotacao(tipo, conteudo, documento, polo, topicoId, comenta
         comentario: comentario
     };
 
+    // Gravado antes da bifurcação Agrupar / Nova Ideia: preserva docBase também em itensCorrelacionados
+    if (docBase && docBase !== documento) {
+        novaExtracao.docBase = docBase;
+    }
+
     if (capturedHighlights) novaExtracao.highlightRects = capturedHighlights;
-    const faseNova = identificarFaseMetodologica(documento);
+    const faseNova = identificarFaseMetodologica(documento, novaExtracao.docBase);
 
     if (targetParentIndex !== null && targetParentIndex !== '') {
         let idxAlvo = parseInt(targetParentIndex, 10);
@@ -2031,9 +4093,9 @@ async function salvarAnotacao(tipo, conteudo, documento, polo, topicoId, comenta
             exibirToast(`Item agrupado à Ideia ${numVisual}.`);
         } else {
             // Caso o volume só possua o checkpoint_entrada e nenhuma ideia ainda, cria como 1ª ideia
-            if (vicioAlegado) {
-                novaExtracao.vicio = vicioAlegado;
-                if (!topicoAlvo.vicio) topicoAlvo.vicio = vicioAlegado;
+            if (resolvedVicioAlegado) {
+                novaExtracao.vicio = resolvedVicioAlegado;
+                if (!topicoAlvo.vicio) topicoAlvo.vicio = resolvedVicioAlegado;
             }
             novaExtracao.subAnotacoes = [];
             novaExtracao.itensCorrelacionados = [];
@@ -2044,10 +4106,10 @@ async function salvarAnotacao(tipo, conteudo, documento, polo, topicoId, comenta
         }
     } else {
         // --- NOVA LÓGICA DE INJEÇÃO E PROPAGAÇÃO DO VÍCIO ---
-        if (vicioAlegado) {
-            novaExtracao.vicio = vicioAlegado; // Injeta no Card
+        if (resolvedVicioAlegado) {
+            novaExtracao.vicio = resolvedVicioAlegado; // Injeta no Card
             // Propaga para o Tópico (Base para o Dashboard de Maturidade)
-            if (!topicoAlvo.vicio) topicoAlvo.vicio = vicioAlegado;
+            if (!topicoAlvo.vicio) topicoAlvo.vicio = resolvedVicioAlegado;
         }
 
         novaExtracao.subAnotacoes = [];
@@ -2055,7 +4117,7 @@ async function salvarAnotacao(tipo, conteudo, documento, polo, topicoId, comenta
         
         // Ajuste de Terminologia no Aviso de Pulo Metodológico (ignorando checkpoints)
         const temFase2 = topicoAlvo.anotacoes.some(a => 
-            !window.JurisIndexUtils.ehCheckpoint(a) && identificarFaseMetodologica(a.documento) === 2
+            !window.JurisIndexUtils.ehCheckpoint(a) && identificarFaseMetodologica(a.documento, a.docBase) === 2
         );
         if (faseNova === 3 && !temFase2) {
             exibirToast("Atenção: Cadê a peça de provocação original (RO/Contestação) para validar o ED?", "aviso");
@@ -3191,6 +5253,10 @@ function _calcularMaiorPaginaReferenciada() {
         });
     }
 
+    if (window.FavoritosPanelManager && typeof window.FavoritosPanelManager.getState === 'function') {
+        window.FavoritosPanelManager.getState().forEach(item => registrar(item?.page));
+    }
+
     return maior;
 }
 
@@ -3355,6 +5421,9 @@ window.substituirPdfSessaoAtiva = async function(event) {
     }
     if (typeof fecharTudoWizard === 'function') fecharTudoWizard();
     if (typeof fecharPopupClassificacao === 'function') fecharPopupClassificacao();
+    if (window.FavoritosPanelManager && typeof FavoritosPanelManager.isAberto === 'function' && FavoritosPanelManager.isAberto()) {
+        FavoritosPanelManager.fechar(false);
+    }
 
     const paginaAnterior = PdfEngine.getCurrentPage() || 1;
 
