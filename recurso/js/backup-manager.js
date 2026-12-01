@@ -84,7 +84,7 @@ window.BackupManager = (function () {
                 pdfHash:                 _pdfHash,
                 possuiAudio:             possuiAudio,
                 balancaHtml:             window.BalancaManager ? window.BalancaManager.getHtmlState() : null,
-                versaoApp:               '7.3', // ATUALIZADO: Repositório de Peças Gerais e auto-vínculos
+                versaoApp:               '7.5', // ATUALIZADO: Painel de Marcadores de Documentos (favoritosDocumentos)
                 ultimaAtualizacao:       Date.now(),
                 atalhosPdf:              atalhosCapturados,
                 contrato:                window.ContratoManager ? window.ContratoManager.getDados() : null,
@@ -93,7 +93,9 @@ window.BackupManager = (function () {
                                              : null,
                 tarefas:                 window.TaskManager ? window.TaskManager.getTarefasState() : [],
                 marcosExtracaoGerais:    window.GeneralPinsManager ? window.GeneralPinsManager.getMarcos() : [],
-                pecasGeraisAutoVincular: window.GeneralPinsManager ? window.GeneralPinsManager.getAutoVincular() : []
+                pecasGeraisAutoVincular: window.GeneralPinsManager ? window.GeneralPinsManager.getAutoVincular() : [],
+                sumarioPecas:            window.PecaContextManager ? window.PecaContextManager.getState() : null,
+                favoritosDocumentos:     window.FavoritosPanelManager ? window.FavoritosPanelManager.getState() : []
             },
             dados: topicos
         }, null, 2);
@@ -371,6 +373,11 @@ window.BackupManager = (function () {
                 window.ShortcutManager.reset();
             }
         }
+
+        if (window.FavoritosPanelManager) {
+            const favoritoLegado = pacote.metadata.atalhosPdf ? pacote.metadata.atalhosPdf.favorito : null;
+            window.FavoritosPanelManager.setState(pacote.metadata.favoritosDocumentos, favoritoLegado);
+        }
         
         if (window.BalancaManager) {
             window.BalancaManager.restoreHtmlState(pacote.metadata.balancaHtml || null);
@@ -392,6 +399,11 @@ window.BackupManager = (function () {
         if (window.GeneralPinsManager) {
             window.GeneralPinsManager.setMarcos(pacote.metadata.marcosExtracaoGerais || []);
             window.GeneralPinsManager.setAutoVincular(pacote.metadata.pecasGeraisAutoVincular || []);
+        }
+
+        // Restaura sumário e intervalos de peças (v7.4; null em backups legados)
+        if (window.PecaContextManager) {
+            window.PecaContextManager.setState(pacote.metadata.sumarioPecas || null);
         }
 
         return pacote;
@@ -505,6 +517,7 @@ window.BackupManager = (function () {
 
     /* ── Getters e Setter ────────────────────────────── */
     function getProcessoId()       { return _processoId; }
+    function getPdfHash()          { return _pdfHash; }
     function isAtivo()             { return _fileHandle !== null; }
 
     /**
@@ -529,6 +542,7 @@ window.BackupManager = (function () {
         salvar,
         encerrar,
         getProcessoId,
+        getPdfHash,
         isAtivo,
         setFileHandle,
         atualizarHashPdf
