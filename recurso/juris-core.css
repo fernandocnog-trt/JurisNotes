@@ -41,13 +41,16 @@
     /* Inclui background-color para transição suave sem flash escuro ao desempilhar modais */
     --backdrop-transition: opacity 0.25s ease, visibility 0.25s ease, background-color 0.25s ease;
 
-    /* Mapeamento Centralizado de Z-Index (Prevenção de Quebras de Sobreposição)
-       Nota: --z-reading-backdrop (4030) e --z-reading-modal (4031) permanecem em
-       juris-timeline-cards.css até a migração atômica da Etapa 3. */
+    /* Design Tokens — Família 3 (Leitura / Visões Documentais — Azul Profundo) */
+    --backdrop-reading-bg: rgba(15, 37, 61, 0.85);
+    --backdrop-reading-fallback-bg: rgba(15, 37, 61, 0.94);
+
+    /* Mapeamento Centralizado de Z-Index (Prevenção de Quebras de Sobreposição) */
     --z-base: 1;
     --z-crop-overlay: 100;
     --z-scroll-fab: 950;
     --z-floating-panel: 1000;
+    --z-classification-backdrop: 1999;
     --z-classification-popup: 2000;
     --z-audio-backdrop: 2499;
     --z-audio-player: 2500;
@@ -71,6 +74,8 @@
     --z-geral-modal: 4015;
     --z-filtro-backdrop: 4020;
     --z-filtro-modal: 4021;
+    --z-reading-backdrop: 4030;
+    --z-reading-modal: 4031;
     --z-outline-backdrop: 4050;
     --z-outline-modal: 4051;
     /* Hierarquia Elevada:
@@ -281,7 +286,7 @@ body.theme-anotacoes-jasmine {
     cursor: not-allowed;
 }
 
-#btn-ferramenta-recorte.ativo {
+.icon-btn.ativo {
     background: rgba(255, 193, 7, 0.2);
     border-color: #ffc107;
     color: #ffd54f;
@@ -1651,6 +1656,7 @@ body[data-active-tab="leitura"] #idea-markers-list {
    • Evita herança acidental de custom properties entre ancestrais e filhos;
    • Vence .backdrop-seguro (0,0,1,0) carregado depois em juris-reader-tools.css;
    • Perde para element.style.zIndex (1,0,0,0) quando JurisBackdrop atuar na Etapa 2. */
+.juris-backdrop.juris-backdrop--classification { z-index: var(--z-classification-backdrop); }
 .juris-backdrop.juris-backdrop--wizard     { z-index: var(--z-wizard-backdrop); }
 .juris-backdrop.juris-backdrop--editor     { z-index: var(--z-text-edit-backdrop); }
 .juris-backdrop.juris-backdrop--temas      { z-index: var(--z-temas-backdrop); }
@@ -1662,6 +1668,14 @@ body[data-active-tab="leitura"] #idea-markers-list {
 .juris-backdrop.juris-backdrop--backup     { z-index: var(--z-backup-backdrop); }
 .juris-backdrop.juris-backdrop--elevated   { z-index: var(--z-juris-prompt); }
 .juris-backdrop.juris-backdrop--safecut    { z-index: var(--z-safecut-backdrop); }
+.juris-backdrop.juris-backdrop--reading {
+    background: var(--backdrop-reading-bg);
+    z-index: var(--z-reading-backdrop);
+}
+.juris-backdrop.juris-backdrop--document {
+    background: var(--backdrop-reading-bg);
+    z-index: var(--z-outline-backdrop);
+}
 
 /* ================================================
    MODAIS DOCUMENTAIS: EFEITO TRANSLÚCIDO (COMPATIBILIDADE)
@@ -1704,6 +1718,11 @@ body[data-active-tab="leitura"] #idea-markers-list {
     .modal-backdrop-modern {
         background: var(--backdrop-fallback-bg);
     }
+
+    .juris-backdrop.juris-backdrop--reading,
+    .juris-backdrop.juris-backdrop--document {
+        background: var(--backdrop-reading-fallback-bg);
+    }
 }
 
 /* Empilhamento CSS (Etapa 1): quando um backdrop elevado está ativo, neutraliza
@@ -1723,6 +1742,24 @@ body:has(
     .favoritos-panel-backdrop
 ) {
     background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+/* Desempilhamento LIFO universal (Etapa 2 — gerenciado por window.JurisBackdrop):
+   Especificidade (0,1,1,1) por conter #wizard-backdrop em :is(), superando #wizard-backdrop
+   e blocos @supports not de juris-reader-tools.css sem !important. */
+body :is(
+    .juris-backdrop,
+    .modal-backdrop-modern,
+    .backdrop-seguro,
+    #wizard-backdrop,
+    .mini-audio-backdrop,
+    .favoritos-panel-backdrop,
+    .safe-cut-backdrop,
+    .juris-prompt-backdrop
+).juris-backdrop--stacked-under {
+    background-color: transparent;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
 }
