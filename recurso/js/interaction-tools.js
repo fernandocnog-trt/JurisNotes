@@ -1,5 +1,5 @@
 /* ================================================
-   interaction-tools.js  —  v1.0
+   interaction-tools.js  —  v1.6.0
    Ferramentas interativas de captura e classificação.
 
    Responsabilidades:
@@ -160,11 +160,21 @@ const DropdownManager = (function() {
                 optionsNodes[focusedIndex].selectFn();
             } else if (e.key === 'Escape') {
                 e.preventDefault();
+                e.stopPropagation();
                 fecharAtivo();
             }
         });
 
         document.body.appendChild(_activePortal);
+        if (window.JurisBackdrop && window.JurisBackdrop.isOpen()) {
+            const top = window.JurisBackdrop.getTop();
+            if (top && Number.isFinite(top.appliedModalZ)) {
+                const portalZ = parseInt(getComputedStyle(_activePortal).zIndex, 10) || 0;
+                if (portalZ <= top.appliedModalZ) {
+                    _activePortal.style.zIndex = String(top.appliedModalZ + 2);
+                }
+            }
+        }
         _activePortal.setAttribute('tabindex', '-1');
         _activePortal.focus();
     }
@@ -762,22 +772,36 @@ function resetarSubEtapasWizardPasso2() {
  * Bloqueia a interface com o backdrop.
  */
 function iniciarRecorteWizard() {
+    if (window.PdfDrawingManager && PdfDrawingManager.isAtivo()) {
+        PdfDrawingManager.desativar();
+    }
+
     // Defesa contra colisão de modais: fecha o popup de classificação de texto se estiver aberto
     if (typeof fecharPopupClassificacao === 'function') {
         fecharPopupClassificacao();
     }
 
     if (topicos.length === 0) {
-        window.toggleModoFoco(false);
         exibirToast('Crie pelo menos um Tópico Recursal antes de realizar recortes.', 'aviso');
         return;
     }
 
-    window.toggleModoFoco(true);
     DropdownManager.renderizar('crop-topic-select', topicos, _ultimoTopicoUsadoId);
 
-    document.getElementById('wizard-backdrop').style.display  = 'block';
-    document.getElementById('crop-wizard-step1').style.display = 'flex';
+    const step1 = document.getElementById('crop-wizard-step1');
+    if (step1) step1.style.display = 'flex';
+
+    if (window.JurisBackdrop) {
+        window.JurisBackdrop.open({
+            id: 'crop-wizard-step1',
+            backdropEl: '#wizard-backdrop',
+            modalEl: step1,
+            onClose: () => cancelarRecorteWizard()
+        });
+    } else {
+        const bk = document.getElementById('wizard-backdrop');
+        if (bk) bk.style.display = 'block';
+    }
 }
 
 /**
@@ -792,10 +816,15 @@ function avancarParaRecorte() {
     }
 
     _wizardTopicoSelecionado = topicoId;
-    document.getElementById('crop-wizard-step1').style.display = 'none';
-    document.getElementById('wizard-backdrop').style.display   = 'none';
+    const step1 = document.getElementById('crop-wizard-step1');
+    if (step1) step1.style.display = 'none';
 
-    window.toggleModoFoco(false);
+    if (window.JurisBackdrop) {
+        window.JurisBackdrop.close('crop-wizard-step1', { restoreFocus: false });
+    } else {
+        const bk = document.getElementById('wizard-backdrop');
+        if (bk) bk.style.display = 'none';
+    }
 
     modoRecorteAtivo = true;
     const r = document.getElementById('pdf-container').getBoundingClientRect();
@@ -830,7 +859,6 @@ function desativarOverlayRecorte() {
  */
 function abrirConfirmacaoRecorteWizard() {
     desativarOverlayRecorte();
-    window.toggleModoFoco(true);
 
     // Garante que a sub-etapa inicial seja sempre a de escolha de Fase/Documento
     resetarSubEtapasWizardPasso2();
@@ -871,8 +899,20 @@ function abrirConfirmacaoRecorteWizard() {
         wizardHeader.style.height = '6px';
     }
 
-    document.getElementById('wizard-backdrop').style.display = 'block';
-    document.getElementById('crop-wizard-step2').style.display = 'flex';
+    const step2 = document.getElementById('crop-wizard-step2');
+    if (step2) step2.style.display = 'flex';
+
+    if (window.JurisBackdrop) {
+        window.JurisBackdrop.open({
+            id: 'crop-wizard-step2',
+            backdropEl: '#wizard-backdrop',
+            modalEl: step2,
+            onClose: () => cancelarRecorteWizard()
+        });
+    } else {
+        const bk = document.getElementById('wizard-backdrop');
+        if (bk) bk.style.display = 'block';
+    }
 }
 
 // REMOVIDO: function finalizarRecorteWizard(polo) (Código morto que referenciava #seletor-ideia-wizard inexistente)
@@ -895,8 +935,15 @@ function refazerRecorteArea() {
     };
 
     resetarSubEtapasWizardPasso2();
-    document.getElementById('crop-wizard-step2').style.display = 'none';
-    document.getElementById('wizard-backdrop').style.display   = 'none';
+    const step2 = document.getElementById('crop-wizard-step2');
+    if (step2) step2.style.display = 'none';
+
+    if (window.JurisBackdrop) {
+        window.JurisBackdrop.close('crop-wizard-step2', { restoreFocus: false });
+    } else {
+        const bk = document.getElementById('wizard-backdrop');
+        if (bk) bk.style.display = 'none';
+    }
     avancarParaRecorte();
 }
 
@@ -911,12 +958,20 @@ function cancelarRecorteWizard() {
 
 /** Utilitário interno: fecha os painéis visuais e zera todas as variáveis de estado do Wizard. */
 function fecharTudoWizard() {
-    window.toggleModoFoco(false);
     resetarSubEtapasWizardPasso2();
 
-    document.getElementById('crop-wizard-step1').style.display = 'none';
-    document.getElementById('crop-wizard-step2').style.display = 'none';
-    document.getElementById('wizard-backdrop').style.display   = 'none';
+    const step1 = document.getElementById('crop-wizard-step1');
+    const step2 = document.getElementById('crop-wizard-step2');
+    if (step1) step1.style.display = 'none';
+    if (step2) step2.style.display = 'none';
+
+    if (window.JurisBackdrop) {
+        window.JurisBackdrop.close('crop-wizard-step2');
+        window.JurisBackdrop.close('crop-wizard-step1');
+    } else {
+        const bk = document.getElementById('wizard-backdrop');
+        if (bk) bk.style.display = 'none';
+    }
 
     const commentInput = document.getElementById('crop-comment-input');
     if (commentInput) commentInput.value = '';
@@ -946,13 +1001,16 @@ function fecharTudoWizard() {
    ================================================ */
 
 function fecharPopupClassificacao() {
-    window.toggleModoFoco(false);
     const popup = document.getElementById('classification-popup');
-    popup.style.display = 'none';
+    if (popup) popup.style.display = 'none';
 
-    document.getElementById('popup-step-polo').style.display = 'none';
-    document.getElementById('popup-step-doc').style.display = 'block';
-    document.getElementById('input-ideia-popup').value = '';
+    const stepPolo = document.getElementById('popup-step-polo');
+    const stepDoc = document.getElementById('popup-step-doc');
+    if (stepPolo) stepPolo.style.display = 'none';
+    if (stepDoc) stepDoc.style.display = 'block';
+
+    const inputIdeia = document.getElementById('input-ideia-popup');
+    if (inputIdeia) inputIdeia.value = '';
 
     const poloBoxPopup = document.getElementById('popup-polo-buttons-container');
     if (poloBoxPopup) poloBoxPopup.innerHTML = '';
@@ -965,17 +1023,20 @@ function fecharPopupClassificacao() {
     }
     pendingTipo = null;
     pendingConteudo = null;
-    
-    // NOVO: Limpa o estado global geométrico com segurança
+
     if (typeof _tempHighlightState !== 'undefined') {
         _tempHighlightState.rects = null;
         _tempHighlightState.paginaFisica = null;
     }
-    
+
     if (window.getSelection) window.getSelection().removeAllRanges();
-    
+
     const header = document.getElementById('popup-topic-color-feedback');
-    if(header) header.style.height = '0';
+    if (header) header.style.height = '0';
+
+    if (window.JurisBackdrop) {
+        window.JurisBackdrop.close('classification-popup');
+    }
 }
 
 function exibirPopupClassificacao(tipo, conteudo) {
@@ -983,7 +1044,6 @@ function exibirPopupClassificacao(tipo, conteudo) {
         exibirToast('Crie pelo menos um Tópico Recursal.', 'aviso');
         return;
     }
-    window.toggleModoFoco(true);
     pendingTipo = tipo;
     pendingConteudo = conteudo;
 
@@ -995,13 +1055,23 @@ function exibirPopupClassificacao(tipo, conteudo) {
 
     renderizarFasesModais('popup');
     const tabsPopup = document.getElementById('popup-phase-tabs');
-    if(tabsPopup && tabsPopup.firstElementChild) tabsPopup.firstElementChild.click();
+    if (tabsPopup && tabsPopup.firstElementChild) tabsPopup.firstElementChild.click();
 
     const popup = document.getElementById('classification-popup');
     popup.style.display = 'flex';
     popup.style.left = '50%';
     popup.style.top = '50%';
     popup.style.transform = 'translate(-50%, -50%)';
+
+    if (window.JurisBackdrop) {
+        window.JurisBackdrop.open({
+            id: 'classification-popup',
+            backdropEl: '#classification-backdrop',
+            modalEl: popup,
+            displayMode: 'class',
+            onClose: () => fecharPopupClassificacao()
+        });
+    }
 
     const txtArea = document.getElementById('comentario-input');
     txtArea.value = '';
@@ -1061,6 +1131,9 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 window.iniciarMarcadorExtracao = function() {
+    if (window.PdfDrawingManager && PdfDrawingManager.isAtivo()) {
+        PdfDrawingManager.desativar();
+    }
     if (!window.PdfEngine || !PdfEngine.getPdfDoc()) {
         exibirToast('Carregue um PDF primeiro.', 'aviso'); return;
     }
@@ -1154,9 +1227,15 @@ window.salvarMarcadorExtracao = function() {
 };
 
 window.cancelarMarcadorExtracao = function() {
-    document.getElementById('extrator-modal-backdrop').style.display = 'none';
-    document.getElementById('extrator-wizard-popup').style.display = 'none';
-    
+    const popup = document.getElementById('extrator-wizard-popup');
+    if (popup) popup.style.display = 'none';
+    if (window.JurisBackdrop) {
+        window.JurisBackdrop.close('extrator-wizard');
+    } else {
+        const bk = document.getElementById('extrator-modal-backdrop');
+        if (bk) bk.style.display = 'none';
+    }
+
     const inputCustom = document.getElementById('extrator-doc-custom');
     if (inputCustom) {
         inputCustom.setAttribute('hidden', '');
@@ -1247,8 +1326,19 @@ overlay.addEventListener('mousedown', function (e) {
             selectFronteira.value = sugestao.fronteira || 'inicio';
         }
 
-        document.getElementById('extrator-modal-backdrop').style.display = 'block';
-        document.getElementById('extrator-wizard-popup').style.display = 'flex';
+        const extratorPopup = document.getElementById('extrator-wizard-popup');
+        if (extratorPopup) extratorPopup.style.display = 'flex';
+        if (window.JurisBackdrop) {
+            window.JurisBackdrop.open({
+                id: 'extrator-wizard',
+                backdropEl: '#extrator-modal-backdrop',
+                modalEl: extratorPopup,
+                onClose: () => cancelarMarcadorExtracao()
+            });
+        } else {
+            const bk = document.getElementById('extrator-modal-backdrop');
+            if (bk) bk.style.display = 'block';
+        }
         return; // Early return bloqueia a execução do Recorte
     }
 
@@ -1398,16 +1488,21 @@ overlay.addEventListener('mouseup', function (e) {
    ATALHOS DE TECLADO E ACESSIBILIDADE
    ================================================ */
 document.addEventListener('keydown', function(e) {
-    // Se a tecla for ESC e o overlay de recorte estiver ativo, abortamos o processo
-    if (e.key === 'Escape' && modoRecorteAtivo) {
-        // Limpa o quadrado em progresso, se houver
+    if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing) return;
+    if (modoRecorteAtivo) {
+        e.preventDefault();
+        e.stopPropagation();
         if (cropBox) {
             cropBox.remove();
             cropBox = null;
         }
-        // Restaura todo o estado, desliga o foco e remove o overlay
         cancelarRecorteWizard();
         exibirToast('Recorte cancelado.', 'info');
+    } else if (modoExtratorAtivo) {
+        e.preventDefault();
+        e.stopPropagation();
+        cancelarMarcadorExtracao();
+        exibirToast('Marcação de extração cancelada.', 'info');
     }
 });
 
@@ -2196,8 +2291,25 @@ window.verificarFidelidadeRascunhoIA = function() {
 };
 
 /* --- ABERTURA ASSÍNCRONA DO MODAL DE CONTEXTO (COM EXTRAÇÃO JIT) --- */
-window.abrirModalGeradorContexto = async function() {
-    if (!window.ExportManager) return;
+let _geradorContextoEmAbertura = null;
+
+window.abrirModalGeradorContexto = function() {
+    if (_geradorContextoEmAbertura) return _geradorContextoEmAbertura;
+
+    _geradorContextoEmAbertura = _abrirModalGeradorContextoImpl()
+        .catch((err) => {
+            console.error('Erro inesperado na abertura do Gerador de Contexto:', err);
+            return false;
+        })
+        .finally(() => {
+            _geradorContextoEmAbertura = null;
+        });
+
+    return _geradorContextoEmAbertura;
+};
+
+async function _abrirModalGeradorContextoImpl() {
+    if (!window.ExportManager) return false;
 
     const auditoriaAtiva = typeof ExportManager.isAuditoriaCriticaAtiva === 'function'
         ? ExportManager.isAuditoriaCriticaAtiva()
@@ -2210,35 +2322,66 @@ window.abrirModalGeradorContexto = async function() {
         boxVerifLiteral.replaceChildren();
     }
 
+    // Escopo congelado: captura activeTabId junto com dadosTopico antes de qualquer await
+    const activeTabId = typeof TopicsManager !== 'undefined' ? TopicsManager.getActiveTabId() : null;
     const dadosTopico = ExportManager.obterDadosDoTopicoAtivo({
         modo: 'minuta',
         auditoria: auditoriaAtiva
     });
     if (!dadosTopico) {
         exibirToast('Selecione um tópico com provas estruturadas antes de gerar o contexto.', 'aviso');
-        return;
+        return false;
     }
 
     if (typeof window.ExportManager?.isExporting === 'function' && ExportManager.isExporting()) {
         exibirToast('Aguarde a exportação de PDF em andamento terminar.', 'aviso');
-        return;
+        return false;
     }
 
-    // 1. UI UNBLOCKING: Feedback visual imediato antes da operação pesada na Main Thread
-    const btnGerador = document.getElementById('btn-gerador-contexto');
-    const originalHTML = btnGerador.innerHTML;
-    btnGerador.innerHTML = "⏳";
-    btnGerador.style.pointerEvents = "none";
+    const contextoAindaValido = () =>
+        document.body.dataset.activeTab === 'historico' &&
+        (!activeTabId || topicos.some(t => t.id === activeTabId)) &&
+        (typeof TopicsManager === 'undefined' || TopicsManager.getActiveTabId() === activeTabId);
 
-    // Cede controle para o navegador renderizar o loading (micro-delay)
-    await new Promise(resolve => setTimeout(resolve, 50));
+    // 1. UI UNBLOCKING: Feedback visual imediato e bloqueio de acessibilidade/teclado
+    const btnGerador = document.getElementById('btn-gerador-contexto');
+    const originalHTML = btnGerador ? btnGerador.innerHTML : null;
+    if (btnGerador) {
+        btnGerador.innerHTML = '⏳';
+        btnGerador.style.pointerEvents = 'none';
+        btnGerador.disabled = true;
+        btnGerador.setAttribute('aria-busy', 'true');
+    }
 
     try {
-        // 2. ESCOPO DE SESSÃO (PROCESSO + TÓPICO) E EXTRAÇÃO ASSÍNCRONA UNIFICADA
-        const activeTabId = typeof TopicsManager !== 'undefined' ? TopicsManager.getActiveTabId() : null;
-        const topicoBruto = activeTabId ? topicos.find(t => t.id === activeTabId) : null;
-        _atualizarBadgeDiagnosticoEpistemologico(topicoBruto);
+        // Cede controle para o navegador renderizar o loading (micro-delay)
+        await new Promise(resolve => setTimeout(resolve, 50));
 
+        if (!contextoAindaValido()) {
+            exibirToast('Abertura do Gerador de Contexto cancelada porque a aba ou o tópico mudou.', 'info');
+            return false;
+        }
+
+        // 2. ESCOPO DE SESSÃO (PROCESSO + TÓPICO) E EXTRAÇÃO ASSÍNCRONA UNIFICADA
+        const topicoBruto = activeTabId ? topicos.find(t => t.id === activeTabId) : null;
+        const totalPaginasPdf = window.PdfEngine?.getPdfDoc?.()?.numPages || null;
+        const marcosGerais = window.GeneralPinsManager ? GeneralPinsManager.getMarcos() : [];
+        const pecasEfetivas = (topicoBruto && window.JurisPecas)
+            ? JurisPecas.obterMarcosEfetivos(topicoBruto, marcosGerais, totalPaginasPdf).filter(p => p.completa && !p.invalida)
+            : [];
+
+        let extraidos = null;
+        if (pecasEfetivas.length > 0 && window.ExportManager?.extrairTeoresIntegrais) {
+            extraidos = await ExportManager.extrairTeoresIntegrais(pecasEfetivas);
+
+            // Revalida após extração e ANTES de qualquer escrita em sessionStorage
+            if (!contextoAindaValido()) {
+                exibirToast('Abertura do Gerador de Contexto cancelada porque a aba ou o tópico mudou.', 'info');
+                return false;
+            }
+        }
+
+        // 3. GRAVAÇÃO DO CACHE, HIDRATAÇÃO E ABERTURA NO MESMO TICK SÍNCRONO
         const tagProcesso = document.getElementById('tag-numero-processo');
         const numProcessoAtual = tagProcesso ? (tagProcesso.textContent.trim() || 'Não informado') : 'Não informado';
         const processoSalvoRef = sessionStorage.getItem('juris_ctx_processo_ref');
@@ -2252,15 +2395,7 @@ window.abrirModalGeradorContexto = async function() {
             sessionStorage.removeItem('juris_ctx_outras');
         }
 
-        const totalPaginasPdf = window.PdfEngine?.getPdfDoc?.()?.numPages || null;
-        const marcosGerais = window.GeneralPinsManager ? GeneralPinsManager.getMarcos() : [];
-        const pecasEfetivas = (topicoBruto && window.JurisPecas)
-            ? JurisPecas.obterMarcosEfetivos(topicoBruto, marcosGerais, totalPaginasPdf).filter(p => p.completa && !p.invalida)
-            : [];
-
-        if (pecasEfetivas.length > 0 && window.ExportManager?.extrairTeoresIntegrais) {
-            const extraidos = await ExportManager.extrairTeoresIntegrais(pecasEfetivas);
-
+        if (Array.isArray(extraidos)) {
             let sentencaXML = '';
             let recursoXML = '';
             let outrasXML = '';
@@ -2286,7 +2421,8 @@ window.abrirModalGeradorContexto = async function() {
         sessionStorage.setItem('juris_ctx_processo_ref', numProcessoAtual);
         sessionStorage.setItem('juris_ctx_topico_ref', activeTabId || '');
 
-        // 3. FLUXO DE ABERTURA E HIDRATAÇÃO DO MODAL
+        _atualizarBadgeDiagnosticoEpistemologico(topicoBruto);
+
         document.getElementById('ctx-metadados').value = `Processo: ${numProcessoAtual}\nTópico: ${dadosTopico.nome}`;
         document.getElementById('ctx-diretrizes').value = dadosTopico.markdown;
         document.getElementById('ctx-minuta-anterior').value = sessionStorage.getItem('juris_ctx_minuta') || '';
@@ -2300,19 +2436,30 @@ window.abrirModalGeradorContexto = async function() {
         if (elOutras) elOutras.value = valorOutras;
         if (boxOutras) boxOutras.style.display = valorOutras.trim() ? 'block' : 'none';
 
-        const painelPdf = document.getElementById('pdf-container');
-        const painelAnotacoes = document.getElementById('history-container');
-        if (painelPdf) painelPdf.classList.add('pdf-foco-ativo');
-        if (painelAnotacoes) painelAnotacoes.classList.add('pdf-foco-ativo');
-
         // Inicializa snapshots de reversão, aplica chips salvos e agenda o Radar em idle time
         if (window.QuickRedactManager) {
             window.QuickRedactManager.inicializarSessaoModal();
         }
 
-        document.getElementById('gerador-contexto-backdrop').style.display = 'block';
-        document.getElementById('modal-gerador-contexto').style.display = 'flex';
+        const modalContexto = document.getElementById('modal-gerador-contexto');
+        if (!modalContexto) return false;
+        modalContexto.style.display = 'flex';
 
+        if (window.JurisBackdrop) {
+            window.JurisBackdrop.open({
+                id: 'gerador-contexto',
+                backdropEl: '#gerador-contexto-backdrop',
+                modalEl: modalContexto,
+                initialFocus: 'modal',
+                returnFocusEl: btnGerador || undefined,
+                onClose: ({ force }) => window.fecharModalGeradorContexto({ restoreFocus: !force })
+            });
+        } else {
+            const bk = document.getElementById('gerador-contexto-backdrop');
+            if (bk) bk.style.display = 'block';
+        }
+
+        return true;
     } catch (error) {
         if (error && error.message === 'EXPORT_BUSY') {
             exibirToast('Aguarde a exportação em andamento terminar antes de abrir o Gerador.', 'aviso');
@@ -2320,26 +2467,35 @@ window.abrirModalGeradorContexto = async function() {
             console.error('Erro na compilação do contexto:', error);
             exibirToast('Erro ao processar os trechos. Tente marcar novamente.', 'erro');
         }
+        return false;
     } finally {
         // Restaura botão original
-        btnGerador.innerHTML = originalHTML;
-        btnGerador.style.pointerEvents = "auto";
+        if (btnGerador) {
+            btnGerador.innerHTML = originalHTML;
+            btnGerador.style.pointerEvents = 'auto';
+            btnGerador.disabled = false;
+            btnGerador.removeAttribute('aria-busy');
+        }
     }
-};
+}
 
-window.fecharModalGeradorContexto = function() {
-    // ==============================================================
-    // SOLUÇÃO BULLETPROOF: Remove a transparência ao fechar a janela
-    // ==============================================================
-    const painelPdf = document.getElementById('pdf-container');
-    const painelAnotacoes = document.getElementById('history-container');
-    
-    if (painelPdf) painelPdf.classList.remove('pdf-foco-ativo');
-    if (painelAnotacoes) painelAnotacoes.classList.remove('pdf-foco-ativo');
+window.fecharModalGeradorContexto = function(options = {}) {
+    const restoreFocus = (options && !(options instanceof Event) && options.restoreFocus !== undefined)
+        ? options.restoreFocus
+        : true;
+    const modalContexto = document.getElementById('modal-gerador-contexto');
+    if (modalContexto) modalContexto.style.display = 'none';
 
-    // Esconde o modal
-    document.getElementById('gerador-contexto-backdrop').style.display = 'none';
-    document.getElementById('modal-gerador-contexto').style.display = 'none';
+    if (window.JurisBackdrop) {
+        window.JurisBackdrop.close('gerador-contexto', { restoreFocus });
+    } else {
+        const bk = document.getElementById('gerador-contexto-backdrop');
+        if (bk) bk.style.display = 'none';
+    }
+
+    // Limpeza defensiva idempotente durante a transição (M6)
+    document.getElementById('pdf-container')?.classList.remove('pdf-foco-ativo');
+    document.getElementById('history-container')?.classList.remove('pdf-foco-ativo');
 };
 
 /* --- ATUALIZAÇÃO DA EXPORTAÇÃO COM TRAVA LGPD E TAGS XML --- */
@@ -2616,13 +2772,37 @@ window.abrirModalTemas = function() {
     atualizarFeedbackVisualTemas('anotacoes', temaAnotacoesRenderizado);
 
     // 4. Exibe o modal
-    document.getElementById('temas-modal-backdrop').style.display = 'block';
-    document.getElementById('modal-temas').style.display = 'flex';
+    const modalTemas = document.getElementById('modal-temas');
+    if (modalTemas) modalTemas.style.display = 'flex';
+
+    if (window.JurisBackdrop) {
+        window.JurisBackdrop.open({
+            id: 'temas',
+            backdropEl: '#temas-modal-backdrop',
+            modalEl: modalTemas,
+            initialFocus: 'modal',
+            returnFocusEl: document.querySelector('.sidebar-logo-container') || undefined,
+            onClose: ({ force }) => window.fecharModalTemas({ restoreFocus: !force })
+        });
+    } else {
+        const bk = document.getElementById('temas-modal-backdrop');
+        if (bk) bk.style.display = 'block';
+    }
 };
 
-window.fecharModalTemas = function() {
-    document.getElementById('temas-modal-backdrop').style.display = 'none';
-    document.getElementById('modal-temas').style.display = 'none';
+window.fecharModalTemas = function(options = {}) {
+    const restoreFocus = (options && !(options instanceof Event) && options.restoreFocus !== undefined)
+        ? options.restoreFocus
+        : true;
+    const modalTemas = document.getElementById('modal-temas');
+    if (modalTemas) modalTemas.style.display = 'none';
+
+    if (window.JurisBackdrop) {
+        window.JurisBackdrop.close('temas', { restoreFocus });
+    } else {
+        const bk = document.getElementById('temas-modal-backdrop');
+        if (bk) bk.style.display = 'none';
+    }
 };
 
 window.selecionarTemaComFeedback = function(categoria, tema) {
@@ -2696,19 +2876,43 @@ window.AIManager = (function() {
     function abrirModal() {
         carregarConfig();
         syncUI();
-        
+
         const jurisMenu = document.getElementById('juris-menu');
         if (jurisMenu) jurisMenu.style.display = 'none';
 
-        document.getElementById('ia-modal-backdrop').style.display = 'block';
-        document.getElementById('modal-ia-config').style.display = 'flex';
+        const modalIa = document.getElementById('modal-ia-config');
+        if (modalIa) modalIa.style.display = 'flex';
+
+        if (window.JurisBackdrop) {
+            window.JurisBackdrop.open({
+                id: 'ia-config',
+                backdropEl: '#ia-modal-backdrop',
+                modalEl: modalIa,
+                initialFocus: 'modal',
+                returnFocusEl: document.querySelector('.sidebar-logo-container') || undefined,
+                onClose: ({ force }) => fecharModal({ restoreFocus: !force })
+            });
+        } else {
+            const bk = document.getElementById('ia-modal-backdrop');
+            if (bk) bk.style.display = 'block';
+        }
     }
 
-    function fecharModal() {
+    function fecharModal(options = {}) {
+        const restoreFocus = (options && !(options instanceof Event) && options.restoreFocus !== undefined)
+            ? options.restoreFocus
+            : true;
         // Apenas sincroniza a UI para remover digitações não salvas (sem testar) e fecha
-        syncUI(); 
-        document.getElementById('ia-modal-backdrop').style.display = 'none';
-        document.getElementById('modal-ia-config').style.display = 'none';
+        syncUI();
+        const modalIa = document.getElementById('modal-ia-config');
+        if (modalIa) modalIa.style.display = 'none';
+
+        if (window.JurisBackdrop) {
+            window.JurisBackdrop.close('ia-config', { restoreFocus });
+        } else {
+            const bk = document.getElementById('ia-modal-backdrop');
+            if (bk) bk.style.display = 'none';
+        }
     }
 
     function selecionarProvedor(prov) {

@@ -10,6 +10,7 @@ window.ThesisGuard = (function () {
     let _itemAtual = null;
     let _loteMultiploAtivo = false;
     let _salvamentoAdiado = false;
+    let _nextQueueTimer = null;
 
     function _beforeUnloadHandler(e) {
         if (temDecisaoPendente()) {
@@ -428,9 +429,38 @@ window.ThesisGuard = (function () {
 
         aoTrocarDestinoUI(select.value);
 
-        backdrop.style.display = 'block';
-        requestAnimationFrame(() => backdrop.classList.add('active'));
         modal.style.display = 'flex';
+
+        if (window.JurisBackdrop) {
+            const elevatedZ = parseInt(
+                getComputedStyle(document.documentElement).getPropertyValue('--z-juris-prompt'),
+                10
+            ) || 5000;
+            window.JurisBackdrop.open({
+                id: 'thesis-guard',
+                backdropEl: backdrop,
+                modalEl: modal,
+                displayMode: 'class',
+                visibleClass: 'active',
+                baseZ: elevatedZ,
+                closeOnBackdropClick: false,
+                // Escape só "desfaz" quando há snapshot; sessão restaurada exige decisão explícita
+                closeOnEsc: Boolean(itemOrfao.snapshotRollback),
+                initialFocus: '#select-destino-nos-tese',
+                onClose: ({ force } = {}) => {
+                    // Idempotência: ecos de fechamentos iniciados pelo próprio guard saem aqui
+                    if (!_itemAtual) return;
+                    if (force) {
+                        _abortarTransacoesPendentes();
+                    } else {
+                        desfazerOperacao();
+                    }
+                }
+            });
+        } else {
+            backdrop.style.display = 'block';
+            requestAnimationFrame(() => backdrop.classList.add('active'));
+        }
     }
 
     function aoTrocarDestinoUI(valorSelecionado) {
@@ -543,6 +573,8 @@ window.ThesisGuard = (function () {
     function desfazerOperacao() {
         if (!_itemAtual) return;
         if (!_itemAtual.snapshotRollback) {
+            // Defensivo: a chave órfã NÃO é apagada; será reapresentada
+            exibirToast('Decisão adiada: os Nós de Ideias continuam preservados e serão apresentados novamente.', 'aviso');
             _fecharModal();
             return;
         }
@@ -557,23 +589,69 @@ window.ThesisGuard = (function () {
         _salvamentoAdiado = true;
 
         _fecharModal();
-        if (typeof renderizarTopicos === 'function') renderizarTopicos();
-        if (window.sincronizarHighlightsGerais) window.sincronizarHighlightsGerais();
-        exibirToast('Alteração desfeita. O grupo de ideias e o Cartão de Tese foram restaurados.', 'info');
+        // Estado já consistente: nenhuma exceção pode vazar para o handler do JurisBackdrop
+        let renderOk = true;
+        try {
+            if (typeof renderizarTopicos === 'function') renderizarTopicos();
+            if (window.sincronizarHighlightsGerais) window.sincronizarHighlightsGerais();
+        } catch (err) {
+            renderOk = false;
+            console.error('[ThesisGuard] Rollback aplicado, mas a re-renderização falhou:', err);
+        }
+        exibirToast(
+            renderOk
+                ? 'Alteração desfeita. O grupo de ideias e o Cartão de Tese foram restaurados.'
+                : 'Alteração desfeita e salva, mas a tela não foi atualizada. Troque de aba para recarregar a visualização.',
+            renderOk ? 'info' : 'aviso'
+        );
     }
 
-    function _fecharModal() {
+    function _abortarTransacoesPendentes() {
+        clearTimeout(_nextQueueTimer);
+        _nextQueueTimer = null;
+        _filaOrfaos = [];
+        _itemAtual = null;
+        _loteMultiploAtivo = false;
+        _salvamentoAdiado = false;
+        _atualizarListenerBeforeUnload();
+
+        const modal = document.getElementById('modal-redirecionar-nos-tese');
+        if (modal) modal.style.display = 'none';
+
+        if (window.JurisBackdrop) {
+            window.JurisBackdrop.close('thesis-guard', { restoreFocus: false });
+        } else {
+            const backdrop = document.getElementById('redirecionar-nos-tese-backdrop');
+            if (backdrop) {
+                backdrop.classList.remove('active');
+                backdrop.style.display = 'none';
+            }
+        }
+    }
+
+    function _fecharModal(options = {}) {
+        // Desarma a transação ANTES de fechar a camada (convenção JurisPrompt/Favoritos)
+        _itemAtual = null;
+        clearTimeout(_nextQueueTimer);
+        _nextQueueTimer = null;
+
+        const restoreFocus = (options && options.restoreFocus !== undefined) ? options.restoreFocus : false;
         const backdrop = document.getElementById('redirecionar-nos-tese-backdrop');
         const modal = document.getElementById('modal-redirecionar-nos-tese');
-        if (backdrop) {
+        if (modal) modal.style.display = 'none';
+
+        if (window.JurisBackdrop) {
+            window.JurisBackdrop.close('thesis-guard', { restoreFocus });
+        } else if (backdrop) {
             backdrop.classList.remove('active');
             setTimeout(() => { backdrop.style.display = 'none'; }, 250);
         }
-        if (modal) modal.style.display = 'none';
 
-        _itemAtual = null;
         if (_filaOrfaos.length > 0) {
-            setTimeout(_processarProximoDaFila, 280);
+            _nextQueueTimer = setTimeout(() => {
+                _nextQueueTimer = null;
+                _processarProximoDaFila();
+            }, 280);
         } else {
             _loteMultiploAtivo = false;
             _atualizarListenerBeforeUnload();
@@ -612,6 +690,7 @@ window.ThesisGuard = (function () {
         CHAVE_SEM_TESE,
         temDecisaoPendente,
         registrarSalvamentoAdiado,
+        abortarTransacoesPendentes: _abortarTransacoesPendentes,
         obterChaveTese,
         limparTeseFantasmaDeCard,
         mesclarNosComSeguranca,
