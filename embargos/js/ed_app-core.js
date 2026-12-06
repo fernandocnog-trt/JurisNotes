@@ -150,8 +150,12 @@ window.JurisPrompt = (function() {
     }
 
     function _handleKeydown(e) {
+        if (e.isComposing) return;
         if (e.key === 'Escape') {
+            if (e.repeat) return;
             e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
             _fechar(null);
         } else if (e.key === 'Enter') {
             e.preventDefault();
@@ -205,7 +209,7 @@ window.JurisPrompt = (function() {
             _elementos.input.value = valorInicial || '';
 
             _elementos.backdrop.addEventListener('mousedown', _handleClick);
-            document.addEventListener('keydown', _handleKeydown);
+            document.addEventListener('keydown', _handleKeydown, true);
 
             _elementos.backdrop.classList.add('is-active');
 
@@ -223,7 +227,7 @@ window.JurisPrompt = (function() {
         
         _elementos.backdrop.classList.remove('is-active');
         _elementos.backdrop.removeEventListener('mousedown', _handleClick);
-        document.removeEventListener('keydown', _handleKeydown);
+        document.removeEventListener('keydown', _handleKeydown, true);
         _isBusy = false;
 
         setTimeout(() => {
@@ -3175,6 +3179,13 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         });
     }
+
+    if (window.PdfDrawingManager) {
+        PdfDrawingManager.init({
+            exibirToast: exibirToast,
+            salvarBackup: salvarBackupAutomatico
+        });
+    }
     
     if (window.PdfEngine) {
         PdfEngine.init({
@@ -3547,6 +3558,13 @@ function trocarAba(aba) {
     const btnRecorte = document.getElementById('btn-ferramenta-recorte');
     if (btnRecorte) btnRecorte.style.display = isLeitura ? 'flex' : 'none';
 
+    const btnDesenho = document.getElementById('btn-ferramenta-desenho');
+    if (btnDesenho) btnDesenho.style.display = isLeitura ? 'flex' : 'none';
+
+    if (window.PdfDrawingManager) {
+        PdfDrawingManager.sincronizarVisibilidadeAba(aba);
+    }
+
     const btnExtrator = document.getElementById('btn-ferramenta-extrator');
     if (btnExtrator) btnExtrator.style.display = isLeitura ? 'flex' : 'none';
 
@@ -3655,10 +3673,15 @@ function habilitarFerramentasDeTrabalho() {
             if (btn) btn.disabled = false;
         });
 
-    // O botão de Hot-Swap de PDF só fica habilitado quando já existe um PDF carregado na sessão
+    // Botões dependentes de PDF carregado na viewport (evita ativação precoce durante a retomada)
     const btnAtualizarPdf = document.getElementById('btn-atualizar-pdf');
     if (btnAtualizarPdf) {
         btnAtualizarPdf.disabled = !temPdfCarregado;
+    }
+
+    const btnDesenho = document.getElementById('btn-ferramenta-desenho');
+    if (btnDesenho) {
+        btnDesenho.disabled = !temPdfCarregado;
     }
     
     if (window.ShortcutManager && document.getElementById('tab-leitura').classList.contains('active')) {
@@ -3693,6 +3716,9 @@ function encerrarSessao() {
     clearTimeout(_encerrarTimer);
     _encerrarConfirmando = false;
 
+    if (window.JurisBackdrop) {
+        window.JurisBackdrop.closeAll({ reason: 'session-end', force: true });
+    }
     if (typeof modoRecorteAtivo !== 'undefined' && modoRecorteAtivo) desativarOverlayRecorte();
     if (typeof fecharTudoWizard === 'function') fecharTudoWizard();
     if (typeof fecharPopupClassificacao === 'function') fecharPopupClassificacao();
@@ -3700,6 +3726,7 @@ function encerrarSessao() {
     if (window.TimeTrackerManager) window.TimeTrackerManager.parar();
     if (window.TaskManager) window.TaskManager.setTarefasState([]);
     if (window.TextCaptureManager) TextCaptureManager.limpar(true, true);
+    if (window.PdfDrawingManager) window.PdfDrawingManager.reset();
 
     topicos      = [];
     modoRetomada = false;
@@ -3748,7 +3775,7 @@ function encerrarSessao() {
     limparNumeroProcesso();
     window._nomeArquivoSugerido = null; // Reseta nome do backup
 
-    ['btn-ferramenta-recorte', 'btn-ferramenta-texto', 'btn-ferramenta-texto-composto', 'btn-novo-topico', 'btn-encerrar-sessao', 'btn-ferramenta-audio', 'btn-ferramenta-extrator', 'btn-visao-estruturada', 'btn-visao-minuta', 'btn-atualizar-pdf', 'btn-dividir-topico', 'btn-transitar-volumes']
+    ['btn-ferramenta-recorte', 'btn-ferramenta-desenho', 'btn-ferramenta-texto', 'btn-ferramenta-texto-composto', 'btn-novo-topico', 'btn-encerrar-sessao', 'btn-ferramenta-audio', 'btn-ferramenta-extrator', 'btn-visao-estruturada', 'btn-visao-minuta', 'btn-atualizar-pdf', 'btn-dividir-topico', 'btn-transitar-volumes']
         .forEach(id => {
             const el = document.getElementById(id);
             if (el) {
@@ -3833,7 +3860,8 @@ async function salvarBackupAutomatico() {
 async function novoProcesso(event) {
     const temMarcosGeraisAtivos = Boolean(window.GeneralPinsManager && GeneralPinsManager.getMarcos().length > 0);
     const temFavoritosAtivos = Boolean(window.FavoritosPanelManager && FavoritosPanelManager.getState().length > 0);
-    if ((topicos.length > 0 || temMarcosGeraisAtivos || temFavoritosAtivos || (window.PdfEngine && PdfEngine.getPdfDoc())) && !modoRetomada) {
+    const temDesenhosAtivos = Boolean(window.PdfDrawingManager && PdfDrawingManager.temDesenhos());
+    if ((topicos.length > 0 || temMarcosGeraisAtivos || temFavoritosAtivos || temDesenhosAtivos || (window.PdfEngine && PdfEngine.getPdfDoc())) && !modoRetomada) {
         const continuar = confirm('Iniciar um novo processo irá apagar as anotações em memória não salvas.\nDeseja continuar?');
         if (!continuar) {
             event.target.value = '';
@@ -3841,6 +3869,7 @@ async function novoProcesso(event) {
         }
         if (window.AudioManager) window.AudioManager.encerrar();
         if (window.TextCaptureManager) TextCaptureManager.limpar(true, true);
+        if (window.PdfDrawingManager) window.PdfDrawingManager.reset();
         if (window.GeneralPinsManager) window.GeneralPinsManager.reset();
         topicos = [];
         BackupManager.encerrar();
@@ -3946,18 +3975,37 @@ window.criarTopicoPrompt = function() {
     document.getElementById('input-tema-novo-topico').value = '';
     // Reseta para o primeiro radio selecionado
     document.querySelector('input[name="vicio_alegado_novo"][value="omissao"]').checked = true;
-    
-    document.getElementById('novo-topico-backdrop').style.display = 'block';
-    document.getElementById('modal-novo-topico').style.display = 'flex';
-    
+
+    const modalNovoTopico = document.getElementById('modal-novo-topico');
+    if (modalNovoTopico) modalNovoTopico.style.display = 'flex';
+
+    if (window.JurisBackdrop) {
+        window.JurisBackdrop.open({
+            id: 'novo-topico',
+            backdropEl: '#novo-topico-backdrop',
+            modalEl: modalNovoTopico,
+            onClose: () => window.fecharModalCriarTopico()
+        });
+    } else {
+        const bk = document.getElementById('novo-topico-backdrop');
+        if (bk) bk.style.display = 'block';
+    }
+
     setTimeout(() => {
         document.getElementById('input-tema-novo-topico').focus();
     }, 100);
 };
 
 window.fecharModalCriarTopico = function() {
-    document.getElementById('novo-topico-backdrop').style.display = 'none';
-    document.getElementById('modal-novo-topico').style.display = 'none';
+    const modalNovoTopico = document.getElementById('modal-novo-topico');
+    if (modalNovoTopico) modalNovoTopico.style.display = 'none';
+
+    if (window.JurisBackdrop) {
+        window.JurisBackdrop.close('novo-topico');
+    } else {
+        const bk = document.getElementById('novo-topico-backdrop');
+        if (bk) bk.style.display = 'none';
+    }
 };
 
 window.confirmarCriacaoTopico = function() {
@@ -4400,67 +4448,51 @@ document.getElementById('goto-page-input')?.addEventListener('keypress', functio
 });
 
 document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape') {
-        const modalBalanca = document.getElementById('balanca-painel');
-        // Se a balança estiver aberta, delega o fechamento com salvamento seguro
-        if (modalBalanca && modalBalanca.style.display === 'flex') {
-            if (window.BalancaManager) window.BalancaManager.fecharPainel();
-            return;
-        }
+    if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing) return;
 
-        const modalFiltro = document.getElementById('modal-filtro-repeticao');
-        if (modalFiltro && modalFiltro.style.display === 'block' && window.ExportManager?.fecharModalFiltro) {
-            ExportManager.fecharModalFiltro();
-            return;
-        }
-
-        const modalGeral = document.getElementById('modal-extrator-geral');
-        if (modalGeral && modalGeral.style.display === 'flex' && window.GeneralPinsManager) {
-            GeneralPinsManager.fecharModal();
-            return;
-        }
-
-        if (typeof fecharPopupClassificacao === 'function') fecharPopupClassificacao();
-        if (typeof cancelarRecorteWizard === 'function') cancelarRecorteWizard();
-        
-        // NOVO: Delegação genérica para fechamento de modais
-        const modaisFechaveis = document.querySelectorAll('.fechavel-por-esc');
-        modaisFechaveis.forEach(modal => {
-            // Adaptação para nossa nova checagem via classe is-active (em vez de style.display)
-            if (modal.style.display === 'flex' || modal.style.display === 'block' || modal.classList.contains('is-active') || (modal.previousElementSibling && modal.previousElementSibling.classList.contains('is-active'))) {
-                
-                if (modal.id === 'outline-view-modal' && window.OutlineViewManager) OutlineViewManager.fechar();
-                if (modal.id === 'minuta-view-modal' && window.MinutaViewManager) MinutaViewManager.fechar();
-                if (modal.id === 'modal-tarefas' && window.TaskManager) TaskManager.fecharModal();
-                if (modal.id === 'modal-notas-ocultas' && window.TopicsManager) TopicsManager.fecharModalNotasOcultas();
-                if (modal.id === 'modal-editar-tese' && typeof fecharModalTese === 'function') fecharModalTese();
-                if (modal.id === 'modal-contrato-config' && window.ContratoManager) ContratoManager.fecharModal();
-                
-                // NOVO: Delegar o fechamento ao TopicsManager (Tesoura e Trânsito entre Volumes)
-                if (modal.id === 'modal-predivisao' && window.TopicsManager) TopicsManager.fecharModalPreDivisao();
-                if (modal.id === 'modal-transitar-volumes' && window.TopicsManager) {
-                    TopicsManager.fecharModalTransitarVolumes();
-                }
-                if (modal.id === 'modal-redirecionar-nos-tese' && window.ThesisGuard) {
-                    ThesisGuard.desfazerOperacao();
-                }
-            }
-        });
+    const modalBalanca = document.getElementById('balanca-painel');
+    // Se a balança estiver aberta, delega o fechamento com salvamento seguro
+    if (modalBalanca && modalBalanca.style.display === 'flex') {
+        e.preventDefault();
+        if (window.BalancaManager) window.BalancaManager.fecharPainel();
+        return;
     }
+
+    const modalFiltro = document.getElementById('modal-filtro-repeticao');
+    if (modalFiltro && modalFiltro.style.display === 'block' && window.ExportManager?.fecharModalFiltro) {
+        e.preventDefault();
+        ExportManager.fecharModalFiltro();
+        return;
+    }
+
+    const modalGeral = document.getElementById('modal-extrator-geral');
+    if (modalGeral && modalGeral.style.display === 'flex' && window.GeneralPinsManager) {
+        e.preventDefault();
+        GeneralPinsManager.fecharModal();
+        return;
+    }
+
+    let fechouModal = false;
+
+    // Delegação genérica para modais da Etapa 3 (modais Etapa 2 são tratados antes por JurisBackdrop)
+    const modaisFechaveis = document.querySelectorAll('.fechavel-por-esc');
+    modaisFechaveis.forEach(modal => {
+        if (modal.style.display === 'flex' || modal.style.display === 'block' || modal.classList.contains('is-active') || (modal.previousElementSibling && modal.previousElementSibling.classList.contains('is-active'))) {
+            if (modal.id === 'outline-view-modal' && window.OutlineViewManager) { OutlineViewManager.fechar(); fechouModal = true; }
+            if (modal.id === 'minuta-view-modal' && window.MinutaViewManager) { MinutaViewManager.fechar(); fechouModal = true; }
+            if (modal.id === 'modal-tarefas' && window.TaskManager) { TaskManager.fecharModal(); fechouModal = true; }
+            if (modal.id === 'modal-notas-ocultas' && window.TopicsManager) { TopicsManager.fecharModalNotasOcultas(); fechouModal = true; }
+            if (modal.id === 'modal-contrato-config' && window.ContratoManager) { ContratoManager.fecharModal(); fechouModal = true; }
+            if (modal.id === 'modal-predivisao' && window.TopicsManager) { TopicsManager.fecharModalPreDivisao(); fechouModal = true; }
+            if (modal.id === 'modal-transitar-volumes' && window.TopicsManager) { TopicsManager.fecharModalTransitarVolumes(); fechouModal = true; }
+            if (modal.id === 'modal-redirecionar-nos-tese' && window.ThesisGuard) { ThesisGuard.desfazerOperacao(); fechouModal = true; }
+        }
+    });
+
+    if (fechouModal) e.preventDefault();
 });
 
 document.addEventListener('click', function (e) {
-    const popup = document.getElementById('classification-popup');
-    
-    // ARQUITETURA SSOT: Identifica se o clique nasceu dentro de um menu suspenso (portal)
-    // O(log n) na subida da árvore DOM.
-    const isClickInsidePortal = e.target.closest('.jcs-options-portal');
-    const isIgnoredOutside = e.target.closest('[data-ignore-outside="true"]');
-    
-    if (popup && popup.style.display === 'flex' && !popup.contains(e.target) && !e.target.closest('.icon-btn') && !isClickInsidePortal && !isIgnoredOutside) {
-        if (typeof fecharPopupClassificacao === 'function') fecharPopupClassificacao();
-    }
-    
     const menu = document.getElementById('annotation-context-menu');
     if (menu) menu.style.display = 'none';
 
@@ -4742,13 +4774,14 @@ document.addEventListener('visibilitychange', () => {
         }
 
         // Recuperação ativa e cirúrgica dos Canvases (Sem layout thrashing O(N))
-        if (window.PdfEngine && window.PdfEngine.getPdfDoc && PdfEngine.getPdfDoc() && topicos.length > 0) {
+        const temDesenhosNaSessao = Boolean(window.PdfDrawingManager && PdfDrawingManager.temDesenhos());
+        if (window.PdfEngine && window.PdfEngine.getPdfDoc && PdfEngine.getPdfDoc() && (topicos.length > 0 || temDesenhosNaSessao)) {
             console.log("[JURIS LOG ED] Retornou à aba. Reconstruindo contexto das páginas na viewport...");
             // O(1) restrito às páginas ativas (Tracking via Set)
             PdfEngine.forcarReRenderizacaoVisiveis();
             
-            // Re-renderização leve e síncrona do UI pararelo
-            if(window.TopicsManager) TopicsManager.renderizarFichario(topicos);
+            // Re-renderização leve e síncrona do UI paralelo
+            if (topicos.length > 0 && window.TopicsManager) TopicsManager.renderizarFichario(topicos);
         }
     }
 });
@@ -5440,6 +5473,10 @@ function _calcularMaiorPaginaReferenciada() {
         window.FavoritosPanelManager.getState().forEach(item => registrar(item?.page));
     }
 
+    if (window.PdfDrawingManager && typeof window.PdfDrawingManager.getMaiorPaginaComDesenho === 'function') {
+        registrar(window.PdfDrawingManager.getMaiorPaginaComDesenho());
+    }
+
     return maior;
 }
 
@@ -5599,6 +5636,9 @@ window.substituirPdfSessaoAtiva = async function(event) {
     }
 
     // Fecha popups ou overlays abertos antes de iniciar a transição
+    if (window.PdfDrawingManager && PdfDrawingManager.isAtivo()) {
+        PdfDrawingManager.desativar();
+    }
     if (typeof modoRecorteAtivo !== 'undefined' && modoRecorteAtivo && typeof desativarOverlayRecorte === 'function') {
         desativarOverlayRecorte();
     }
