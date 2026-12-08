@@ -1,5 +1,5 @@
 /* ================================================
-   ai_pdf-drawing-manager.js — v1.0.0
+   ai_pdf-drawing-manager.js — v1.2.0
    Motor Vetorial (SVG) de Desenho Livre sobre o PDF (Módulo AI)
    ================================================ */
 window.PdfDrawingManager = (function () {
@@ -44,32 +44,48 @@ window.PdfDrawingManager = (function () {
         }
     };
 
-    /* ── Utilitários de Modais (Compatível com Arquitetura AI sem JurisBackdrop) ── */
+    /* ── Utilitários de Modais (Guarda Unificada: JurisBackdrop + Ferramentas Compartilhadas) ── */
 
     function _isElementoVisivel(el) {
         if (!el || !el.isConnected || el.hidden) return false;
         if (el.getAttribute('aria-hidden') === 'true') return false;
+        if (el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
         if (el.classList.contains('is-hidden') || el.classList.contains('hidden')) return false;
         if (el.style.display === 'none') return false;
         const cs = window.getComputedStyle(el);
-        return cs.display !== 'none' && cs.visibility !== 'hidden';
+        return (
+            cs.display !== 'none' &&
+            cs.visibility !== 'hidden' &&
+            parseFloat(cs.opacity) > 0 &&
+            el.getClientRects().length > 0
+        );
     }
 
     function _existeModalAberto() {
+        // Delegação SSOT para a guarda global do Lote 1 (evita varredura DOM e falsos positivos)
+        if (typeof window.isOverlayModalAtivo === 'function') {
+            if (window.isOverlayModalAtivo()) return true;
+            // Painel de áudio principal (não-modal) pode estar aberto sobre o PDF
+            return _isElementoVisivel(document.getElementById('audio-player-panel'));
+        }
         if (window.JurisBackdrop && typeof window.JurisBackdrop.isOpen === 'function' && window.JurisBackdrop.isOpen()) {
             return true;
         }
         if (window.FavoritosPanelManager && typeof window.FavoritosPanelManager.isAberto === 'function' && window.FavoritosPanelManager.isAberto()) {
             return true;
         }
+        if (document.querySelector('.jcs-options-portal')) return true;
+
         const promptBackdrop = document.getElementById('juris-prompt-backdrop');
         if (promptBackdrop && promptBackdrop.classList.contains('is-active')) return true;
 
         const sharedBackdrop = document.getElementById('shared-tools-backdrop');
-        if (_isElementoVisivel(sharedBackdrop)) return true;
+        if (sharedBackdrop && (sharedBackdrop.classList.contains('is-visible') || sharedBackdrop.style.display === 'block')) {
+            return true;
+        }
 
         const modais = document.querySelectorAll(
-            '.crop-wizard-popup, .fechavel-por-esc, .text-edit-modal, .doc-modal, [role="dialog"], #classification-popup, #audio-player-panel, .mini-audio-modal, #balanca-painel, #modal-tracker-config'
+            '.crop-wizard-popup, .text-edit-modal, .doc-modal, [role="dialog"], [role="alertdialog"], #classification-popup, #audio-player-panel, .mini-audio-modal, #balanca-painel, #modal-tracker-config'
         );
         for (let i = 0; i < modais.length; i++) {
             if (_isElementoVisivel(modais[i])) return true;
@@ -693,7 +709,7 @@ window.PdfDrawingManager = (function () {
             return;
         }
 
-        // Guarda adaptada ao AI (compatível com ausência de JurisBackdrop)
+        // Guarda unificada: bloqueia atalhos quando houver modal AI ou ferramenta compartilhada aberta
         if (_existeModalAberto()) return;
 
         const el = document.activeElement;
@@ -701,12 +717,15 @@ window.PdfDrawingManager = (function () {
             return;
         }
 
+        // Restringe atalhos de desenho à aba de leitura do PDF com documento carregado
+        if ((document.body.dataset.activeTab || 'leitura') !== 'leitura' || !window.PdfEngine?.getPdfDoc?.()) {
+            return;
+        }
+
         // Atalho Alt+L (Lápis — M5: sem conflito com Chrome/Windows)
         if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && !e.repeat && e.code === 'KeyL') {
-            if ((document.body.dataset.activeTab || 'leitura') === 'leitura' && window.PdfEngine?.getPdfDoc?.()) {
-                e.preventDefault();
-                alternar();
-            }
+            e.preventDefault();
+            alternar();
             return;
         }
 
