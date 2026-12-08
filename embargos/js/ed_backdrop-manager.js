@@ -1,18 +1,45 @@
 /* ================================================
-   ed_backdrop-manager.js — v1.0.1 (ED)
+   ed_backdrop-manager.js — v1.2.1 (ED)
    Controlador LIFO Centralizado de Backdrops e Camadas Modais
    ================================================ */
 window.JurisBackdrop = (function () {
     'use strict';
 
+    const VERSION = '1.2.1';
     const STACKED_UNDER_CLASS = 'juris-backdrop--stacked-under';
     const EXTERNAL_DIALOG_SELECTOR =
         '[role="dialog"], [role="alertdialog"], .crop-wizard-popup, .doc-modal, .safe-cut-modal';
     const BG_INERT_SELECTORS = ['.sidebar', '.main-content', '#multi-capture-dock'];
+    const EXTERNAL_BACKDROP_IDS = new Set([
+        'juris-prompt-backdrop',
+        'favoritos-panel-backdrop',
+        'shared-tools-backdrop',
+        'backdrop-juris-prompts',
+        'backdrop-jp-form',
+        'backdrop-jp-gen',
+        'backdrop-pangea-gab',
+        'backdrop-pangea-view',
+        'backdrop-pangea-sync'
+    ]);
+    const EXTERNAL_BACKDROP_PREFIXES = ['backdrop-juris-', 'backdrop-jp-', 'backdrop-pangea-'];
+    const FAMILY3_BACKDROP_IDS = [
+        'reading-mode-backdrop',
+        'outline-view-backdrop',
+        'minuta-view-backdrop'
+    ];
+    const ALL_BACKDROP_SELECTOR =
+        '[id$="-backdrop"], .juris-backdrop, .safe-cut-backdrop, .modal-backdrop-modern, .mini-audio-backdrop';
 
     const stack = [];
     const boundBackdrops = new WeakSet();
+    const managedModals = new WeakSet();
     let _debug = false;
+
+    function _isExternalBackdrop(el) {
+        if (!el || !el.id) return false;
+        return EXTERNAL_BACKDROP_IDS.has(el.id) ||
+            EXTERNAL_BACKDROP_PREFIXES.some(prefix => el.id.startsWith(prefix));
+    }
 
     function _log(action, detail) {
         if (_debug) console.debug(`[JurisBackdrop] ${action}`, detail);
@@ -83,7 +110,12 @@ window.JurisBackdrop = (function () {
     function _isElementVisible(el) {
         if (!el || !el.isConnected) return false;
         const st = window.getComputedStyle(el);
-        if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) {
+        if (
+            st.display === 'none' ||
+            st.visibility === 'hidden' ||
+            st.pointerEvents === 'none' ||
+            parseFloat(st.opacity) === 0
+        ) {
             return false;
         }
         return el.getClientRects().length > 0;
@@ -143,7 +175,7 @@ window.JurisBackdrop = (function () {
         const candidates = document.querySelectorAll(EXTERNAL_DIALOG_SELECTOR);
         for (let i = 0; i < candidates.length; i++) {
             const el = candidates[i];
-            if (stack.some(e => e.modalEl === el || e.backdropEl === el ||
+            if (managedModals.has(el) || stack.some(e => e.modalEl === el || e.backdropEl === el ||
                 (e.modalEl && (e.modalEl.contains(el) || el.contains(e.modalEl))))) {
                 continue;
             }
@@ -288,6 +320,70 @@ window.JurisBackdrop = (function () {
         _requestClose(topEntry, 'escape', false);
     });
 
+    function _cancelPendingInitialFocus(entry) {
+        if (!entry) return;
+        if (entry._focusRaf1 !== null) { cancelAnimationFrame(entry._focusRaf1); entry._focusRaf1 = null; }
+        if (entry._focusRaf2 !== null) { cancelAnimationFrame(entry._focusRaf2); entry._focusRaf2 = null; }
+        if (entry._focusTimer !== null) { clearTimeout(entry._focusTimer); entry._focusTimer = null; }
+    }
+
+    function _resolveInitialFocusTarget(entry) {
+        if (!entry || !entry.initialFocus) return null;
+        if (typeof entry.initialFocus === 'function') {
+            const res = entry.initialFocus(entry.modalEl);
+            return res instanceof HTMLElement ? res : null;
+        }
+        if (entry.initialFocus instanceof HTMLElement) return entry.initialFocus;
+        if (typeof entry.initialFocus === 'string') {
+            return (entry.modalEl && entry.modalEl.querySelector(entry.initialFocus))
+                || document.querySelector(entry.initialFocus);
+        }
+        return null;
+    }
+
+    /**
+     * Foco inicial resiliente a `transition: visibility` (ex.: SafeCut / Transitar Volumes).
+     * Só executa enquanto a entrada continuar sendo o topo da pilha LIFO.
+     */
+    function _applyInitialFocus(entry) {
+        if (!entry || !entry.initialFocus) return;
+        _cancelPendingInitialFocus(entry);
+
+        const tentarFocar = (tentativa = 0) => {
+            if (stack[stack.length - 1] !== entry) return;
+            const target = _resolveInitialFocusTarget(entry);
+            if (!target) return;
+
+            const st = window.getComputedStyle(target);
+            const visivel = st.display !== 'none'
+                && st.visibility !== 'hidden'
+                && target.getClientRects().length > 0;
+
+            if (visivel && _isElementFocusableAndVisible(target)) {
+                try { target.focus({ preventScroll: true }); }
+                catch (_) { try { target.focus(); } catch (__) {} }
+                if (document.activeElement === target) return;
+            }
+
+            if (tentativa === 0) {
+                entry._focusRaf1 = requestAnimationFrame(() => {
+                    entry._focusRaf1 = null;
+                    entry._focusRaf2 = requestAnimationFrame(() => {
+                        entry._focusRaf2 = null;
+                        tentarFocar(1);
+                    });
+                });
+            } else if (tentativa < 5) {
+                entry._focusTimer = setTimeout(() => {
+                    entry._focusTimer = null;
+                    tentarFocar(tentativa + 1);
+                }, 60);
+            }
+        };
+
+        tentarFocar(0);
+    }
+
     function open(config) {
         if (!config || !config.id) {
             console.warn('[JurisBackdrop] open() exige um "id" válido.');
@@ -301,10 +397,12 @@ window.JurisBackdrop = (function () {
         }
 
         const modalEl = _resolveElement(config.modalEl);
+        if (modalEl) managedModals.add(modalEl);
         _bindBackdropClick(backdropEl);
 
         const existingIdx = stack.findIndex(item => item.id === config.id);
         const existingEntry = existingIdx !== -1 ? stack.splice(existingIdx, 1)[0] : null;
+        if (existingEntry) _cancelPendingInitialFocus(existingEntry);
 
         const backdropOwner = (existingEntry && existingEntry.backdropEl === backdropEl)
             ? existingEntry
@@ -339,6 +437,10 @@ window.JurisBackdrop = (function () {
             closeOnBackdropClick: config.closeOnBackdropClick !== false,
             closeOnEsc: config.closeOnEsc !== false,
             returnFocusEl: returnFocusEl || null,
+            initialFocus: config.initialFocus || null,
+            _focusRaf1: null,
+            _focusRaf2: null,
+            _focusTimer: null,
             displayMode: _detectDisplayMode(backdropEl, config.displayMode),
             visibleClass: config.visibleClass === undefined ? 'is-visible' : config.visibleClass,
             baseZ,
@@ -358,6 +460,7 @@ window.JurisBackdrop = (function () {
         stack.push(entry);
         _showBackdrop(entry);
         _syncStack();
+        _applyInitialFocus(entry);
 
         _log('open', getStack());
         _emitChange('open', entry.id);
@@ -394,6 +497,7 @@ window.JurisBackdrop = (function () {
 
         const wasTop = (idx === stack.length - 1);
         const [entry] = stack.splice(idx, 1);
+        _cancelPendingInitialFocus(entry);
 
         if (entry.modalEl) {
             const modalStillUsed = stack.some(item => item.modalEl === entry.modalEl);
@@ -511,7 +615,96 @@ window.JurisBackdrop = (function () {
         }));
     }
 
+    function audit() {
+        const issues = [];
+
+        const backgroundInert = BG_INERT_SELECTORS.map(sel => {
+            const el = document.querySelector(sel);
+            return { selector: sel, found: Boolean(el), inert: Boolean(el?.inert) };
+        });
+        const expectedInert = stack.length > 0;
+        const inertMismatch = backgroundInert.filter(b => b.found && b.inert !== expectedInert);
+        if (inertMismatch.length > 0) {
+            issues.push(`backgroundInert divergente (esperado=${expectedInert}): ${inertMismatch.map(i => i.selector).join(', ')}`);
+        }
+
+        const managedBackdrops = new Set(stack.map(e => e.backdropEl));
+        const orphanVisibleBackdrops = [];
+        const inlineOnclickBackdrops = [];
+
+        document.querySelectorAll(ALL_BACKDROP_SELECTOR).forEach(el => {
+            if (_isExternalBackdrop(el)) return;
+            if (el.hasAttribute('onclick')) {
+                inlineOnclickBackdrops.push(el.id || el.className);
+            }
+            if (_isElementVisible(el) && !managedBackdrops.has(el)) {
+                orphanVisibleBackdrops.push(el.id || el.className);
+            }
+        });
+
+        if (orphanVisibleBackdrops.length > 0) {
+            issues.push(`Backdrops visíveis fora do stack: ${orphanVisibleBackdrops.join(', ')}`);
+        }
+
+        const inlineStyleFamily3Backdrops = [];
+        FAMILY3_BACKDROP_IDS.forEach(id => {
+            const el = document.getElementById(id);
+            if (el && el.getAttribute('style')) {
+                inlineStyleFamily3Backdrops.push(id);
+            }
+        });
+
+        let zIndexOrderValid = true;
+        let stackedUnderValid = true;
+        let prevModalZ = -Infinity;
+        const topEntry = stack.length > 0 ? stack[stack.length - 1] : null;
+
+        stack.forEach((entry, idx) => {
+            const isTop = (idx === stack.length - 1);
+            const maxZ = _getCeilingForBaseZ(entry.baseZ);
+            if (
+                entry.appliedBackdropZ >= entry.appliedModalZ ||
+                entry.appliedModalZ > maxZ ||
+                entry.appliedBackdropZ <= prevModalZ
+            ) {
+                zIndexOrderValid = false;
+                issues.push(`z-index inválido em "${entry.id}" (bk=${entry.appliedBackdropZ}, modal=${entry.appliedModalZ}, max=${maxZ})`);
+            }
+            prevModalZ = entry.appliedModalZ;
+
+            const hasUnder = entry.backdropEl.classList.contains(STACKED_UNDER_CLASS);
+            if (isTop && hasUnder) {
+                stackedUnderValid = false;
+                issues.push(`Topo "${entry.id}" possui ${STACKED_UNDER_CLASS}`);
+            } else if (!isTop && entry.backdropEl !== topEntry.backdropEl && !hasUnder) {
+                stackedUnderValid = false;
+                issues.push(`Camada inferior "${entry.id}" sem ${STACKED_UNDER_CLASS}`);
+            }
+        });
+
+        const bodyOverflowLeaked = (stack.length === 0 && document.body.style.overflow === 'hidden');
+        if (bodyOverflowLeaked) {
+            issues.push('document.body.style.overflow === "hidden" com stack vazio');
+        }
+
+        return {
+            version: VERSION,
+            ok: issues.length === 0,
+            stackDepth: stack.length,
+            stack: getStack(),
+            backgroundInert,
+            orphanVisibleBackdrops,
+            inlineOnclickBackdrops,
+            inlineStyleFamily3Backdrops,
+            zIndexOrderValid,
+            stackedUnderValid,
+            bodyOverflowLeaked,
+            issues
+        };
+    }
+
     return Object.freeze({
+        version: VERSION,
         open,
         replace,
         close,
@@ -521,6 +714,7 @@ window.JurisBackdrop = (function () {
         getTop,
         getStack,
         sync: _syncStack,
+        audit,
         setDebug: (flag) => { _debug = Boolean(flag); },
         isDebug: () => _debug
     });
