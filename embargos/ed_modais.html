@@ -24,7 +24,10 @@
     <div id="popup-step-polo" style="display:none;">
         <p class="popup-label">Qualifique o documento:</p>
         <p id="popup-doc-selecionado" class="doc-highlight"></p>
-        <div id="popup-polo-buttons-container" style="display:flex; flex-direction:column; gap:6px;"></div>
+        <div id="popup-polo-buttons-container"
+             class="polo-step-container"
+             role="group"
+             aria-label="Origem ou parte vinculada ao documento"></div>
     </div>
 </div>
 
@@ -157,7 +160,10 @@
     <div id="wizard-step-polo" style="display:none;">
         <p class="popup-label">Qualifique o documento:</p>
         <p id="wizard-doc-selecionado" class="doc-highlight"></p>
-        <div id="wizard-polo-buttons-container" style="display:flex; flex-direction:column; gap:6px;"></div>
+        <div id="wizard-polo-buttons-container"
+             class="polo-step-container"
+             role="group"
+             aria-label="Origem ou parte vinculada ao documento"></div>
     </div>
 </div>
 
@@ -791,7 +797,7 @@
             </div>
             <div><p class="popup-label" style="color: #e65100;">Decisão Embargada (Acórdão/Sentença):</p><textarea id="ctx-teor-decisao" class="popup-textarea" style="display: block; min-height: 100px; border-color: #ffcc80;" placeholder="Cole a decisão embargada aqui..." oninput="window.salvarRascunhoContextoDebounced()"></textarea></div>
             <div><p class="popup-label" style="color: #e65100;">Inteiro Teor dos Embargos:</p><textarea id="ctx-teor-embargos" class="popup-textarea" style="display: block; min-height: 100px; border-color: #ffcc80;" placeholder="Cole os embargos aqui..." oninput="window.salvarRascunhoContextoDebounced()"></textarea></div>
-            <div style="grid-column: span 2;"><label class="popup-label" for="ctx-teor-confronto" style="color: #e65100;">Documentos de Confronto e Respostas (Contraminuta, Contrarrazões, Peças de Origem e Provas):</label><textarea id="ctx-teor-confronto" class="popup-textarea" style="display: block; min-height: 100px; border-color: #ffcc80;" placeholder="Contraminuta aos EDs, Contrarrazões, Petição Inicial, Laudos, Sentença de 1º Grau, etc." oninput="window.salvarRascunhoContextoDebounced()"></textarea></div>
+            <div style="grid-column: span 2;"><label class="popup-label" for="ctx-teor-confronto" style="color: #e65100;">Documentos de Confronto e Respostas (Contraminuta, Contrarrazões, Peças de Origem e Provas):</label><textarea id="ctx-teor-confronto" class="popup-textarea" style="display: block; min-height: 100px; border-color: #ffcc80;" placeholder="Contraminuta aos EDs, Contrarrazões, Petição Inicial, Reconvenção, Atas, Laudos, Sentença de 1º Grau, etc." oninput="window.salvarRascunhoContextoDebounced()"></textarea></div>
         </div>
         <div style="display: grid; grid-template-columns: 1fr 2fr; gap: 14px;">
             <div style="display: flex; flex-direction: column; gap: 8px;">
@@ -938,17 +944,36 @@
     <select id="extrator-topic-select" class="topic-select"></select>
     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px;">
         <div>
-            <p class="popup-label">Peça Processual:</p>
+            <label for="extrator-doc-select" class="popup-label" style="display: block;">Peça Processual:</label>
             <select id="extrator-doc-select" class="topic-select">
-                <optgroup label="Alvos Principais do ED"><option value="decisao">Decisão Embargada (Sentença/Acórdão)</option><option value="embargos">Inteiro Teor dos Embargos</option></optgroup>
-                <optgroup label="Peças de Confronto / Origem"><option value="recurso_ordinario">Recurso Ordinário</option><option value="contrarrazoes">Contrarrazões ao RO</option><option value="contraminuta">Contraminuta aos EDs</option><option value="peticao_inicial">Petição Inicial</option><option value="contestacao">Contestação</option><option value="impugnacao_contestacao">Impugnação à Contestação</option></optgroup>
-                <optgroup label="Provas e Atos"><option value="audiencia_instrucao">Audiência de Instrução</option><option value="sentenca_primeiro_grau">Sentença de 1º Grau (Origem)</option><option value="laudo_pericial">Laudo Pericial</option><option value="atos_secretaria">Atos da Secretaria / Certidões</option></optgroup>
+                <optgroup label="Alvos Principais do ED">
+                    <option value="decisao">Decisão Embargada (Sentença/Acórdão)</option>
+                    <option value="embargos">Inteiro Teor dos Embargos</option>
+                </optgroup>
+                <optgroup label="Peças de Confronto / Origem">
+                    <option value="recurso_ordinario">Recurso Ordinário</option>
+                    <option value="contrarrazoes">Contrarrazões ao RO</option>
+                    <option value="contraminuta">Contraminuta aos EDs</option>
+                    <option value="peticao_inicial">Petição Inicial</option>
+                    <option value="contestacao">Contestação</option>
+                    <option value="impugnacao_contestacao">Impugnação à Contestação</option>
+                    <option value="reconvencao">Reconvenção</option>
+                    <option value="defesa_reconvencao">Defesa à Reconvenção</option>
+                </optgroup>
+                <optgroup label="Provas e Atos">
+                    <option value="audiencia_instrucao">Audiência de Instrução</option>
+                    <option value="ata_audiencia">Ata de Audiência</option>
+                    <option value="sentenca_primeiro_grau">Sentença de 1º Grau (Origem)</option>
+                    <option value="laudo_pericial">Laudo Pericial</option>
+                    <option value="impugnacao_laudo">Impugnação ao Laudo Pericial</option>
+                    <option value="atos_secretaria">Atos da Secretaria / Certidões</option>
+                </optgroup>
                 <option value="custom">Outro (Digitar manualmente)...</option>
             </select>
-            <input type="text" id="extrator-doc-custom" class="topic-select extrator-custom-reveal" hidden placeholder="Ex: Laudo Pericial..." maxlength="60" aria-label="Nome personalizado da peça">
+            <input type="text" id="extrator-doc-custom" class="topic-select extrator-custom-reveal" hidden placeholder="Ex: Laudo Complementar..." maxlength="60" aria-label="Nome personalizado da peça">
         </div>
         <div>
-            <p class="popup-label">Este clique representa o:</p>
+            <label for="extrator-fronteira-select" class="popup-label" style="display: block;">Este clique representa o:</label>
             <select id="extrator-fronteira-select" class="topic-select">
                 <option value="inicio">🟢 Marco de Início</option>
                 <option value="fim">🔴 Marco de Fim (Encerrar)</option>
@@ -974,7 +999,11 @@
     <div class="wizard-header" style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
         <span style="display: flex; align-items: center; gap: 8px;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 20px; height: 20px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>Hub de Exportação de Contexto (IA)</span>
         <div style="display: flex; align-items: center; gap: 8px;">
-            <button type="button" id="btn-abrir-extrator-geral" class="btn-export-geral-trigger" onclick="GeneralPinsManager.abrirModal()" title="Abrir Peças Gerais do Processo (Exportar ou Vincular neste Tópico)">
+            <button type="button"
+                    id="btn-abrir-extrator-geral"
+                    class="btn-export-geral-trigger"
+                    onclick="GeneralPinsManager.abrirModal({ modo: 'hub' })"
+                    title="Abrir Peças Gerais do Processo (Baixar teor integral ou vincular peças ainda não delimitadas neste tópico)">
                 <svg viewBox="0 0 24 24" aria-hidden="true" style="width: 15px; height: 15px;"><use href="#icon-pecas-gerais"></use></svg>
                 <span>Peças Gerais</span>
                 <span id="badge-count-geral" class="export-geral-badge">0</span>

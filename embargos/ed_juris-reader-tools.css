@@ -600,7 +600,7 @@ button#btn-ferramenta-extrator.extrator-completo:not(:disabled) svg {
     background: #f5f7f8;
 }
 
-#classification-popup { position: fixed; background: white; border: 1px solid var(--border-color); border-radius: 10px; padding: 14px; box-shadow: var(--shadow-md); z-index: var(--z-classification-popup); display: none; flex-direction: column; gap: 8px; min-width: 420px; }
+#classification-popup { position: fixed; background: white; border: 1px solid var(--border-color); border-radius: 10px; padding: 14px; box-shadow: var(--shadow-md); z-index: var(--z-classification-popup); display: none; flex-direction: column; gap: 8px; min-width: min(420px, 92vw); max-width: 92vw; max-height: 90vh; overflow-y: auto; }
 .popup-label { font-size: 0.74rem; color: #999; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
 .topic-select { width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; font-family: inherit; font-size: 0.84rem; color: var(--text-dark); background: #fafafa; cursor: pointer; outline: none; transition: border-color 0.2s; }
 .topic-select:focus { border-color: var(--trt-blue-mid); background: white; }
@@ -640,6 +640,48 @@ button#btn-ferramenta-extrator.extrator-completo:not(:disabled) svg {
     transition: background-color 0.25s ease;
 }
 .crop-wizard-popup { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: white; border: 1px solid var(--border-color); border-radius: 12px; padding: 20px; box-shadow: 0 12px 48px rgba(0, 0, 0, 0.28); z-index: var(--z-wizard-modal); min-width: 420px; max-width: 90vw; max-height: 90vh; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+
+/* Garante a mesma segurança horizontal no Passo 2 do Wizard de Recorte */
+#crop-wizard-step2 {
+    min-width: min(420px, 92vw);
+    max-width: 92vw;
+}
+
+/* Contêiner da etapa de qualificação (Texto e Recorte) */
+.polo-step-container {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+/* Grade de 2 colunas para origens rápidas */
+.polo-buttons-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.polo-buttons-grid .chip-btn {
+    padding: 8px 10px;
+    font-size: 0.80rem;
+    white-space: nowrap;
+}
+
+/* Quando há quantidade ímpar de origens (3 ou 5), o último botão ocupa a linha inteira */
+.polo-buttons-grid .chip-btn:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+}
+
+/* Adaptação para telas muito estreitas / janela dividida ao lado do PJe */
+@media (max-width: 440px) {
+    .polo-buttons-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .polo-buttons-grid .chip-btn {
+        white-space: normal;
+    }
+}
 .wizard-header { font-size: 1.05rem; font-weight: 800; color: var(--trt-blue); border-bottom: 2px solid var(--trt-light-bg); padding-bottom: 8px; margin-bottom: 4px; }
 .wizard-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 8px; padding-top: 12px; border-top: 1px solid #eee; }
 .crop-preview-container { text-align: center; background: var(--trt-light-bg); border: 2px dashed var(--border-color); border-radius: 8px; padding: 12px; max-height: 40vh; overflow-y: auto; }
@@ -2218,6 +2260,20 @@ body.fab-layout-vertical .scroll-fab-container {
 
 @media (prefers-reduced-motion: reduce) {
     .extrator-custom-reveal:not([hidden]) { animation: none; }
+}
+
+/* Enhancement progressivo de hierarquia no seletor de peças do Extrator (ED).
+   Nota cross-browser: popups nativos de macOS/Safari e iOS ignoram padding/background em <option>,
+   portanto restringimos a estilização a propriedades tipográficas e de cor. */
+#extrator-doc-select optgroup {
+    font-weight: 700;
+    font-style: normal;
+    color: var(--trt-blue, #1a3a5c);
+}
+
+#extrator-doc-select option {
+    font-weight: 400;
+    color: var(--text-dark, #1e293b);
 }
 
 /* ================================================
@@ -4122,13 +4178,15 @@ body.fab-layout-vertical .scroll-fab-container {
 
 .extrator-geral-card {
     display: flex;
-    align-items: center;
-    gap: 12px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
     padding: 11px 13px;
     background: #ffffff;
     border: 1px solid var(--border-color);
     border-left: 4px solid #4f46e5;
     border-radius: 8px;
+    cursor: default;
     transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 .extrator-geral-card:hover {
@@ -4195,6 +4253,18 @@ body.fab-layout-vertical .scroll-fab-container {
     background: #fee2e2;
     color: #991b1b;
     border: 1px solid #fca5a5;
+}
+.extrator-geral-status-pill--topic-override {
+    background: #eff6ff;
+    color: #1e40af;
+    border: 1px solid #bfdbfe;
+}
+.extrator-geral-meta-integral {
+    color: #312e81;
+    font-weight: 600;
+}
+.extrator-geral-meta-recorte {
+    color: #475569;
 }
 
 .btn-geral-auto-link {
@@ -4282,6 +4352,89 @@ body.fab-layout-vertical .scroll-fab-container {
     opacity: 0.45;
     cursor: not-allowed;
     transform: none;
+}
+
+/* Botão de download individual em 1 clique por card */
+.btn-geral-download-single {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 1px solid #c7d2fe;
+    background: #eef2ff;
+    color: #3730a3;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+
+.btn-geral-download-single svg {
+    width: 15px;
+    height: 15px;
+    pointer-events: none;
+}
+
+.btn-geral-download-single:hover:not(:disabled) {
+    background: #4f46e5;
+    border-color: #4f46e5;
+    color: #ffffff;
+    transform: translateY(-1px);
+}
+
+.btn-geral-download-single:active:not(:disabled) {
+    transform: scale(0.94);
+}
+
+.btn-geral-download-single:focus-visible {
+    outline: 2px solid #4f46e5;
+    outline-offset: 2px;
+}
+
+.btn-geral-download-single:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #64748b;
+    transform: none;
+}
+
+.btn-geral-download-single.is-exporting {
+    cursor: progress;
+    opacity: 0.72;
+}
+
+/* Hierarquia adaptativa no rodapé sem uso de !important */
+.modal-extrator-geral.is-export-primary .btn-geral-exportar {
+    background: #4f46e5;
+    border-color: #4f46e5;
+    color: #ffffff;
+}
+
+.modal-extrator-geral.is-export-primary .btn-geral-exportar:hover:not(:disabled) {
+    background: #4338ca;
+    border-color: #4338ca;
+    opacity: 1;
+}
+
+.modal-extrator-geral.is-export-primary .btn-geral-exportar:disabled {
+    background: #cbd5e1;
+    border-color: #cbd5e1;
+    color: #475569;
+    opacity: 0.85;
+}
+
+.modal-extrator-geral.is-export-primary .btn-geral-incorporar {
+    background: #ffffff;
+    border-color: #6366f1;
+    color: #3730a3;
+}
+
+.modal-extrator-geral.is-export-primary .btn-geral-incorporar:hover:not(:disabled) {
+    background: #eef2ff;
+    opacity: 1;
 }
 
 .pdf-extrator-pin--geral {
