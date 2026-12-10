@@ -451,6 +451,34 @@ window.JurisUtils.limparEscapeMarkdown = function(texto) {
     const REGEX_TEL_LGPD = /(?:\+?55\s?)?(?:\(\d{2}\)\s?|\b\d{2}\s+)(?:9\d{4}|\d{4})-?\d{4}\b|\b9\d{4}-\d{4}\b/g;
 
     /**
+     * Normaliza strings livres para nomes de arquivo portáveis (ASCII/snake_case),
+     * com proteção contra nomes compostos apenas por símbolos e limite de comprimento.
+     * @param {string} texto
+     * @param {{ fallback?: string, maxLength?: number }} [opcoes]
+     * @returns {string}
+     */
+    JurisUtils.slugifyArquivo = function(texto, opcoes = {}) {
+        const opts = (opcoes && typeof opcoes === 'object') ? opcoes : {};
+        const fallback = (typeof opts.fallback === 'string' && opts.fallback.trim())
+            ? opts.fallback.trim()
+            : 'documento';
+        const maxLength = (Number.isInteger(opts.maxLength) && opts.maxLength > 0)
+            ? opts.maxLength
+            : 64;
+
+        const slug = String(texto || '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9]+/gi, '_')
+            .replace(/^_+|_+$/g, '')
+            .toLowerCase()
+            .slice(0, maxLength)
+            .replace(/_+$/g, '');
+
+        return slug || fallback;
+    };
+
+    /**
      * SSOT de sanitização LGPD/PII e higienização estrutural para envio a APIs de IA.
      * @param {string} textoBruto
      * @param {number} [limiteCaracteres=1500]
@@ -3518,7 +3546,7 @@ window.abrirHubExportacaoContextual = function() {
     const temTopicos = Array.isArray(topicos) && topicos.length > 0;
 
     if (abaAtual === 'leitura' || !temTopicos) {
-        if (window.GeneralPinsManager) GeneralPinsManager.abrirModal();
+        if (window.GeneralPinsManager) GeneralPinsManager.abrirModal({ modo: 'processo' });
         return;
     }
 
@@ -4202,19 +4230,34 @@ function identificarFaseMetodologica(docNome, docBase = null) {
     if (!alvo) return 4;
 
     // 2. Fallback de Segurança e Retrocompatibilidade (Backups antigos — Semântica ED)
-    const upper = String(alvo).toUpperCase();
+    const upper = String(alvo)
+        .trim()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase();
 
-    // Avalia LAUDO e DESPACHO antes de IMPUGNAÇÃO/DECISÃO para evitar falsos desvios de fase
+    // Avalia LAUDO e DESPACHO antes de IMPUGNACAO/DECISAO para evitar falsos desvios de fase
     if (upper.includes('LAUDO') || upper.includes('DESPACHO')) return 4;
-    if (upper.includes('SENTENÇA') || upper.includes('ACÓRDÃO') || upper.includes('DECISÃO')) return 3;
-    if (upper.includes('AGRAVO')) return 2; // Agravo de Petição e Contraminuta (ao Agravo) pertencem à Fase 2 no ED
-    if (upper.includes('EMBARGOS') || upper.includes('CONTRAMINUTA')) return 1;
+    // Decisões/Sentenças de Embargos são Fase 3 (vencem EMBARGOS e EMBARGOS A EXECUCAO)
+    if (upper.includes('DECISAO DE EMBARGOS') || upper.includes('SENTENCA DE EMBARGOS')) return 3;
+    // Fase 1 no ED: Escopo dos Embargos (inclui Embargos à Execução, Impugnação aos Cálculos e Contraminuta aos EDs)
     if (
-        upper.includes('RECURSO') || upper.includes('CONTRARRAZÕES') ||
+        upper.includes('IMPUGNACAO AOS CALCULOS') ||
+        upper.includes('EMBARGOS A EXECUCAO') ||
+        upper.includes('CONTRAMINUTA AOS ED') ||
+        (upper.includes('EMBARGOS') && !upper.includes('DECISAO') && !upper.includes('SENTENCA') && !upper.includes('IMPUGNACAO'))
+    ) return 1;
+    // Fase 2 no ED: Provocação Original (inclui Agravo/Contraminuta ao Agravo, RO, Impugnação à Sentença, Audiência de Instrução)
+    if (
+        upper.includes('AGRAVO') ||
+        upper.includes('RECURSO') || upper.includes('CONTRARRAZOES') ||
         upper.includes('INICIAL') || upper.includes('CONTEST') ||
-        upper.includes('RECONVEN') || upper.includes('RAZÕES FINAIS') || upper.includes('RAZOES FINAIS') ||
-        upper.includes('IMPUGNAÇÃO') || upper.includes('TÍTULO') || upper.includes('CÁLCULOS')
+        upper.includes('RECONVEN') || upper.includes('RAZOES FINAIS') ||
+        upper.includes('IMPUGNACAO') || upper.includes('TITULO') || upper.includes('CALCULOS') ||
+        upper.includes('AUDIENCIA DE INSTRUCAO')
     ) return 2;
+    if (upper.includes('CONTRAMINUTA')) return 1;
+    if (upper.includes('SENTENCA') || upper.includes('ACORDAO') || upper.includes('DECISAO')) return 3;
 
     return 4;
 }
@@ -4389,13 +4432,17 @@ async function salvarAnotacao(
         }
     }
     
+    const docBaseEfetivo = (docBase && docBase !== documento) ? docBase : null;
+    const faseNova = identificarFaseMetodologica(documento, docBaseEfetivo);
+
     const novaExtracao = {
         uuid: 'id-' + Math.random().toString(36).substr(2, 9) + '-' + Date.now().toString(36),
         tipo,
         documento,
         polo,
-        pagina: rotuloPaginaFinal, 
-        paginaFisica: pageTarget, 
+        fase: faseNova,
+        pagina: rotuloPaginaFinal,
+        paginaFisica: pageTarget,
         timestamp: Date.now(),
         conteudo: conteudo,
         pjeId: metaDaPagina.pjeId,
@@ -4403,12 +4450,11 @@ async function salvarAnotacao(
     };
 
     // Gravado antes da bifurcação Agrupar / Nova Ideia: preserva docBase também em itensCorrelacionados
-    if (docBase && docBase !== documento) {
-        novaExtracao.docBase = docBase;
+    if (docBaseEfetivo) {
+        novaExtracao.docBase = docBaseEfetivo;
     }
 
     if (capturedHighlights) novaExtracao.highlightRects = capturedHighlights;
-    const faseNova = identificarFaseMetodologica(documento, novaExtracao.docBase);
 
     if (targetParentIndex !== null && targetParentIndex !== '') {
         let idxAlvo = parseInt(targetParentIndex, 10);
