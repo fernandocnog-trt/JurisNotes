@@ -36,10 +36,10 @@
 </script>
     
     <!-- 1. Estilos Base, Variáveis Globais e Estrutura Principal (Core) -->
-<link rel="stylesheet" href="ed_juris-core.css?v=2.9.0">
+<link rel="stylesheet" href="ed_juris-core.css?v=2.9.2">
 
 <!-- 2. Ferramentas Globais, PDF, Áudio e Modais (Ferramentas de Entrada) -->
-<link rel="stylesheet" href="ed_juris-reader-tools.css?v=3.9.0">
+<link rel="stylesheet" href="ed_juris-reader-tools.css?v=3.10.0">
 
 <!-- 3. Fichário, Timeline, Fases Metodológicas e Acervo (Síntese e Saída) -->
 <link rel="stylesheet" href="ed_juris-timeline-cards.css?v=3.2.2">
@@ -1107,6 +1107,15 @@
         </div>
     </div>
 
+    <!-- Tooltip Instantâneo do Tópico Ativo na Aba Inativa (Processo ↔ Anotações) -->
+    <div id="tab-topic-tooltip" class="tab-topic-tooltip" role="tooltip" aria-hidden="true">
+        <span class="tab-topic-tooltip__dot" id="tab-topic-tooltip-dot" aria-hidden="true"></span>
+        <span class="tab-topic-tooltip__body">
+            <span class="tab-topic-tooltip__kicker">Tópico ativo</span>
+            <span class="tab-topic-tooltip__name" id="tab-topic-tooltip-name"></span>
+        </span>
+    </div>
+
     <!-- 2. Container para injeção dinâmica de Modais -->
     <div id="modais-dinamicos-container"></div>
 
@@ -1121,11 +1130,11 @@
                 : null;
 
             try {
-                const APP_VERSION = '3.16.0'; // Peças Gerais: exportação integral independente, download individual ciente de polo e HTML5 unificado (ED)
+                const APP_VERSION = '3.18.0'; // Reordenação geométrica da TextLayer e limpeza automática na captura de texto do PDF (ED)
                 const SHARED_TOOLS_VERSIONS = {
                     relatorio: '1.0.0', // Versionamento independente de ../ferramentas/juris-relatorio.*
                     prompts:   '2.2.0', // Mantém a mesma URL entre módulos para reaproveitar cache HTTP
-                    pangea:    '2.3.0'  // Mantém a mesma URL entre módulos (RO/AI/ED) para reaproveitar cache HTTP
+                    pangea:    '2.4.1'  // Mantém a mesma URL entre módulos (RO/AI/ED) para reaproveitar cache HTTP
                 };
                 const withVersion = (path, version) => `${path.split('?')[0]}?v=${version}`;
 
@@ -1236,15 +1245,25 @@
                     'PdfDrawingManager.temDesenhos',
                     'PdfDrawingManager.getMaiorPaginaComDesenho',
                     'JurisUtils.sanitizarParaIA',
+                    'JurisUtils.limparFormatacaoSelecaoPDF',
                     'JurisUtils.slugifyArquivo',
                     'TopicsManager.obterResumoTopicoAtivo',
                     'TopicsManager.obterContextoParaBuscaIA',
+                    'TopicsManager.obterEstruturaDestinosParaInsercao',
+                    'TopicsManager.verificarDuplicidadePangeaNoDestino',
+                    'TopicsManager.inserirNoDeIdeiaEstruturado',
+                    'JurisEditor.bind',
+                    'JurisEditor.htmlExternoParaMarkdown',
                     'AIRecommendationManager.rankearCatalogoPorContexto',
                     'PjeParser.analisarSumario',
                     'PecaContextManager.atualizarEstadoNavegacao',
                     'FavoritosPanelManager.init',
                     'FavoritosPanelManager.getState',
                     'FavoritosPanelManager.setState',
+                    'AbaAnotacoesIndicator.init',
+                    'AbaAnotacoesIndicator.atualizar',
+                    'AbaAnotacoesIndicator.ocultar',
+                    'AbaAnotacoesIndicator.reset',
                     'DocCatalog.resolver',
                     'DocCatalog.listarNomesManuais'
                 ];
@@ -1438,11 +1457,12 @@
                         TOOL_MODAL_CONFIGS.forEach((config) => closeToolSafely(config, 'backdrop'));
                     });
 
-                    // 3. Integração com tecla Escape (respeitando se o JurisPrompt 5000 estiver ativo por cima)
+                    // 3. Integração com tecla Escape (respeitando se o JurisPrompt 5000 ou Modal 4 Pangea estiver ativo por cima)
                     document.addEventListener('keydown', (event) => {
-                        if (event.key !== 'Escape') return;
+                        if (event.key !== 'Escape' || event.defaultPrevented) return;
                         const jurisPromptEl = document.getElementById('juris-prompt-backdrop');
                         if (jurisPromptEl && jurisPromptEl.classList.contains('is-active')) return;
+                        if (window.JurisBackdrop && window.JurisBackdrop.isOpen('pangea-insert')) return;
 
                         for (const config of TOOL_MODAL_CONFIGS) {
                             if (closeToolSafely(config, 'escape')) {
