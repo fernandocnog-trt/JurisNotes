@@ -397,6 +397,290 @@ function limparNumeroProcesso() {
 }
 
 /* ================================================
+   MÓDULO INDICADOR DO TÓPICO ATIVO NA ABA INATIVA (PROCESSO ↔ ANOTAÇÕES — ED)
+   (Exibe cor do tópico e tooltip instantâneo no cartucho da aba inativa)
+   ================================================ */
+window.AbaAnotacoesIndicator = (function() {
+    'use strict';
+
+    const MARGEM_VIEWPORT = 12;
+    const GAP_VERTICAL = 10;
+    const MARGEM_SETA = 14;
+    const ARIA_LABEL_HISTORICO_FALLBACK = 'Anotações — Embargos de Declaração';
+
+    let _initialized = false;
+    let _domCached = false;
+    let _visivel = false;
+    let _tabKeyVisivel = null;
+    let _topicoAtivo = null;
+    let _rafId = null;
+    let _alvos = {};
+    let _els = {};
+
+    function _resolverAlvo(tabKey, btnId, cartridgeId, ariaBaseFallback, preservarAttrPadrao, copyBtnId = null) {
+        const btn = document.getElementById(btnId);
+        const cartucho = document.getElementById(cartridgeId);
+        const slot = btn?.closest('.tab-slot')
+            || document.querySelector(`.tab-slot[data-tab="${tabKey}"]`);
+        if (!btn || !cartucho || !slot) return null;
+
+        const attrInicial = preservarAttrPadrao
+            ? ((btn.getAttribute('aria-label') || '').trim() || ariaBaseFallback)
+            : null;
+
+        return {
+            tabKey,
+            btn,
+            cartucho,
+            slot,
+            label: btn.querySelector('.tab-cartridge__label') || null,
+            copyBtn: copyBtnId ? document.getElementById(copyBtnId) : null,
+            ariaBase: attrInicial || ariaBaseFallback,
+            ariaPadraoAttr: attrInicial
+        };
+    }
+
+    function _cacheDOM() {
+        if (_domCached) return true;
+
+        const alvos = {};
+        const leitura = _resolverAlvo('leitura', 'tab-leitura', 'cartridge-processo', 'Processo', false, 'tag-numero-processo');
+        const historico = _resolverAlvo('historico', 'tab-historico', 'cartridge-anotacoes', ARIA_LABEL_HISTORICO_FALLBACK, true);
+
+        if (leitura) alvos.leitura = leitura;
+        if (historico) alvos.historico = historico;
+
+        if (Object.keys(alvos).length === 0) return false;
+
+        _alvos = alvos;
+        _els = {
+            tooltip: document.getElementById('tab-topic-tooltip'),
+            dotEl: document.getElementById('tab-topic-tooltip-dot'),
+            nameEl: document.getElementById('tab-topic-tooltip-name')
+        };
+        _domCached = true;
+        return true;
+    }
+
+    function _cancelarFramePendente() {
+        if (_rafId !== null) {
+            cancelAnimationFrame(_rafId);
+            _rafId = null;
+        }
+    }
+
+    function _haOverlayAberto() {
+        if (window.JurisBackdrop && typeof window.JurisBackdrop.isOpen === 'function' && window.JurisBackdrop.isOpen()) {
+            return true;
+        }
+        if (window.FavoritosPanelManager && typeof window.FavoritosPanelManager.isAberto === 'function' && window.FavoritosPanelManager.isAberto()) {
+            return true;
+        }
+        const sharedBackdrop = document.getElementById('shared-tools-backdrop');
+        if (sharedBackdrop && sharedBackdrop.style.display === 'block') {
+            return true;
+        }
+        const promptBackdrop = document.getElementById('juris-prompt-backdrop');
+        if (promptBackdrop && promptBackdrop.classList.contains('is-active')) {
+            return true;
+        }
+        return false;
+    }
+
+    function _limparAriaDescribedBy(excetoTabKey = null) {
+        Object.values(_alvos).forEach(alvo => {
+            if (alvo.tabKey === excetoTabKey) return;
+            if (alvo.btn.hasAttribute('aria-describedby')) {
+                alvo.btn.removeAttribute('aria-describedby');
+            }
+        });
+    }
+
+    function ocultar() {
+        _cancelarFramePendente();
+        if (!_visivel) return;
+        _visivel = false;
+        _tabKeyVisivel = null;
+
+        if (_els.tooltip) {
+            _els.tooltip.classList.remove('is-visible');
+            _els.tooltip.setAttribute('aria-hidden', 'true');
+        }
+        _limparAriaDescribedBy();
+    }
+
+    /**
+     * Posiciona e exibe o tooltip em um único requestAnimationFrame (padrão FastDOM):
+     * 1. Bloco Read: mede geometria sem nenhuma escrita prévia (zero forced synchronous layout),
+     *    ancorando horizontalmente no rótulo da aba inativa ("Processo" ou "Anotações").
+     * 2. Bloco Write: aplica coordenadas calculadas e revela o elemento.
+     */
+    function _agendarExibicao(tabKey) {
+        if (!_initialized && !_cacheDOM()) return;
+        const abaAtiva = document.body.dataset.activeTab || 'leitura';
+        if (!tabKey || tabKey === abaAtiva) return;
+        if (_haOverlayAberto()) return;
+        const alvo = _alvos[tabKey];
+        if (!alvo || !_topicoAtivo || !_topicoAtivo.nome || !_els.tooltip) return;
+
+        _cancelarFramePendente();
+        _rafId = requestAnimationFrame(() => {
+            _rafId = null;
+            const abaAtual = document.body.dataset.activeTab || 'leitura';
+            if (tabKey === abaAtual) return;
+            if (_haOverlayAberto()) return;
+            if (alvo.copyBtn && alvo.copyBtn.matches(':hover')) return;
+            if (!_topicoAtivo || !_topicoAtivo.nome || !_els.tooltip) return;
+
+            // FASE 1 — LEITURAS GEOMÉTRICAS (layout limpo; texto já atualizado em atualizar())
+            const cartuchoRect = alvo.cartucho.getBoundingClientRect();
+            const anchorRect = alvo.label
+                ? alvo.label.getBoundingClientRect()
+                : cartuchoRect;
+            const tipWidth = _els.tooltip.offsetWidth;
+            const viewportWidth = window.innerWidth;
+
+            if (cartuchoRect.width === 0 || tipWidth === 0) return;
+
+            const anchorCenterX = anchorRect.left + (anchorRect.width / 2);
+            const left = Math.max(
+                MARGEM_VIEWPORT,
+                Math.min(anchorCenterX - (tipWidth / 2), viewportWidth - tipWidth - MARGEM_VIEWPORT)
+            );
+            const top = cartuchoRect.bottom + GAP_VERTICAL;
+            const arrowLeft = Math.max(MARGEM_SETA, Math.min(anchorCenterX - left, tipWidth - MARGEM_SETA));
+
+            // FASE 2 — ESCRITAS EM LOTE
+            _els.tooltip.style.left = `${Math.round(left)}px`;
+            _els.tooltip.style.top = `${Math.round(top)}px`;
+            _els.tooltip.style.setProperty('--tooltip-arrow-left', `${Math.round(arrowLeft)}px`);
+            _els.tooltip.classList.add('is-visible');
+            _els.tooltip.setAttribute('aria-hidden', 'false');
+            _limparAriaDescribedBy(tabKey);
+            alvo.btn.setAttribute('aria-describedby', 'tab-topic-tooltip');
+            _visivel = true;
+            _tabKeyVisivel = tabKey;
+        });
+    }
+
+    function _handleKeydown(e) {
+        if (e.key === 'Escape' && (_visivel || _rafId !== null)) {
+            ocultar();
+        }
+    }
+
+    function init() {
+        if (_initialized || !_cacheDOM()) return;
+        _initialized = true;
+
+        Object.entries(_alvos).forEach(([tabKey, alvo]) => {
+            alvo.slot.addEventListener('pointerenter', (e) => {
+                if (e.pointerType === 'touch') return;
+                if (alvo.copyBtn && (alvo.copyBtn.matches(':hover') || (e.target instanceof Node && alvo.copyBtn.contains(e.target)))) {
+                    return;
+                }
+                _agendarExibicao(tabKey);
+            });
+
+            alvo.slot.addEventListener('pointerleave', ocultar);
+
+            // Handoff limpo com o botão copiável do número do processo (#tag-numero-processo)
+            if (alvo.copyBtn) {
+                alvo.copyBtn.addEventListener('pointerenter', ocultar);
+                alvo.copyBtn.addEventListener('pointerleave', (e) => {
+                    if (e.pointerType === 'touch') return;
+                    if (e.relatedTarget instanceof Node && alvo.slot.contains(e.relatedTarget)) {
+                        _agendarExibicao(tabKey);
+                    }
+                });
+            }
+
+            alvo.btn.addEventListener('focus', () => {
+                if (alvo.btn.matches(':focus-visible')) {
+                    _agendarExibicao(tabKey);
+                }
+            });
+
+            alvo.btn.addEventListener('blur', ocultar);
+        });
+
+        // Listeners passivos de descarte: garantem que o tooltip nunca fique flutuando fora de contexto
+        document.addEventListener('scroll', ocultar, { capture: true, passive: true });
+        document.addEventListener('pointerdown', ocultar, { capture: true, passive: true });
+        document.addEventListener('keydown', _handleKeydown, { passive: true });
+        window.addEventListener('resize', ocultar, { passive: true });
+        window.addEventListener('blur', ocultar);
+    }
+
+    function reset() {
+        if (!_initialized && !_cacheDOM()) return;
+
+        _topicoAtivo = null;
+        Object.values(_alvos).forEach(alvo => {
+            alvo.cartucho.classList.remove('has-active-topic');
+            alvo.cartucho.style.removeProperty('--active-topic-bg');
+            alvo.cartucho.style.removeProperty('--active-topic-fg');
+            if (alvo.ariaPadraoAttr !== null) {
+                alvo.btn.setAttribute('aria-label', alvo.ariaPadraoAttr);
+            } else {
+                alvo.btn.removeAttribute('aria-label');
+            }
+        });
+
+        if (_els.nameEl) _els.nameEl.textContent = '';
+        ocultar();
+    }
+
+    function atualizar(topicoAtivo) {
+        if (!_initialized && !_cacheDOM()) return;
+
+        if (!topicoAtivo || !topicoAtivo.cor) {
+            reset();
+            return;
+        }
+
+        const nomeLimpo = String(topicoAtivo.nome || '').trim();
+        const corTexto = (window.TopicsManager && typeof TopicsManager.obterCorContraste === 'function')
+            ? TopicsManager.obterCorContraste(topicoAtivo.cor)
+            : '#1a1a1a';
+
+        _topicoAtivo = {
+            id: topicoAtivo.id,
+            nome: nomeLimpo,
+            cor: topicoAtivo.cor
+        };
+
+        // Atualiza ambos os cartuchos e o conteúdo do tooltip antecipadamente (fora do hover);
+        // o CSS (.tab-slot:not(:has(.tab-btn.active))) decide declarativamente qual aba recebe a cor.
+        Object.values(_alvos).forEach(alvo => {
+            alvo.cartucho.style.setProperty('--active-topic-bg', topicoAtivo.cor);
+            alvo.cartucho.style.setProperty('--active-topic-fg', corTexto);
+            alvo.cartucho.classList.add('has-active-topic');
+
+            if (nomeLimpo) {
+                alvo.btn.setAttribute('aria-label', `${alvo.ariaBase} (Tópico ativo: ${nomeLimpo})`);
+            } else if (alvo.ariaPadraoAttr !== null) {
+                alvo.btn.setAttribute('aria-label', alvo.ariaPadraoAttr);
+            } else {
+                alvo.btn.removeAttribute('aria-label');
+            }
+        });
+
+        if (_els.nameEl) _els.nameEl.textContent = nomeLimpo;
+        if (_els.dotEl) _els.dotEl.style.backgroundColor = topicoAtivo.cor;
+
+        if (!nomeLimpo) {
+            ocultar();
+        } else if (_visivel && _tabKeyVisivel) {
+            // Se o tooltip já estiver visível durante uma atualização programática, reposiciona no próximo frame
+            _agendarExibicao(_tabKeyVisivel);
+        }
+    }
+
+    return { init, atualizar, ocultar, reset };
+})();
+
+/* ================================================
    MOTOR GLOBAL DE SINCRONIZAÇÃO (Ponte)
    ================================================ */
 window.sincronizarHighlightsGerais = function() {
@@ -428,6 +712,7 @@ window.JurisUtils.criarRegexDeRepeticao = function(textoExemplo) {
 window.JurisUtils.limparTextoPDF = function(texto) {
     if (!texto || typeof texto !== 'string') return '';
     return texto
+        .replace(/[\u200B-\u200D\uFEFF]/g, '')
         // Expressão Regular Segura: Limita a captura à própria linha do rodapé, englobando as variações comuns do PJe
         .replace(/(?:Documento\s+assinado\s+eletronicamente\s+por|Assinado\s+(?:digitalmente|eletronicamente)\s+por|Signatário(?:\(a\))?[:\s])[^\n]*(?=\n|$)/gi, ' ')
         .replace(/([\p{L}])-\r?\n\s*([\p{L}])/gu, '$1$2')
@@ -444,6 +729,29 @@ window.JurisUtils.limparEscapeMarkdown = function(texto) {
 (function(JurisUtils) {
     const REGEX_TAGS_HTML_SEGURAS = /<\/?[a-z][a-z0-9]*(?:\s[^>]*)?>/gi;
     const REGEX_MARCACOES_INTERNAS = /\[\[(?:\/?size(?::[^\]]+)?|\/?u)\]\]/gi;
+    const REGEX_FORMATACAO_UNICODE = /[\u00AD\u0305\u0332\u0333\u0336\u200B-\u200F\u202A-\u202E\uFEFF]/g;
+    const REGEX_ESPACOS_ESPECIAIS = /[\t\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
+    const REGEX_SUBLINHADO_RESIDUAL = /(?:^|\s)_{3,}(?=\s|$)/g;
+    const REGEX_ESTILO_TEXTO_PURO = /\*\*([\s\S]*?)\*\*|__([\s\S]*?)__|\[\[\/?(?:u|size(?::[^\]]+)?)\]\]/g;
+
+    JurisUtils.limparFormatacaoSelecaoPDF = function(texto) {
+        if (!texto || typeof texto !== 'string') return '';
+
+        let limpo = texto
+            .replace(REGEX_TAGS_HTML_SEGURAS, ' ')
+            .replace(REGEX_FORMATACAO_UNICODE, '')
+            .replace(REGEX_ESPACOS_ESPECIAIS, ' ')
+            .replace(REGEX_SUBLINHADO_RESIDUAL, ' ')
+            .replace(REGEX_ESTILO_TEXTO_PURO, (_, boldMd, underMd) => boldMd || underMd || '');
+
+        limpo = JurisUtils.limparTextoPDF(limpo);
+
+        // Corrige espaço residual entre palavra em negrito e pontuação em fonte regular (ex.: "fatos ,")
+        return limpo
+            .replace(/ +([,;:])/g, '$1')
+            .replace(/ +([.!?])(?!\.)/g, '$1')
+            .trim();
+    };
     const REGEX_CPF_LGPD = /\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g;
     const REGEX_CNPJ_LGPD = /\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g;
     const REGEX_EMAIL_LGPD = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
@@ -3200,6 +3508,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.body.dataset.activeTab = 'leitura';
     SplashScreenManager.init();
     inicializarCartuchoProcesso();
+    AbaAnotacoesIndicator.init();
     
     if (window.TimeTrackerManager) {
         TimeTrackerManager.init({ getTopicos: () => topicos });
@@ -3222,7 +3531,10 @@ document.addEventListener("DOMContentLoaded", () => {
             exibirToast: exibirToast,
             abrirPopupClassificacao: (tipo, conteudo) => {
                 if (typeof exibirPopupClassificacao === 'function') {
-                    exibirPopupClassificacao(tipo, conteudo);
+                    const conteudoTratado = (tipo === 'texto' && window.JurisUtils?.limparFormatacaoSelecaoPDF)
+                        ? window.JurisUtils.limparFormatacaoSelecaoPDF(conteudo)
+                        : conteudo;
+                    exibirPopupClassificacao(tipo, conteudoTratado);
                 }
             },
             sincronizarHighlights: () => {
@@ -3557,6 +3869,7 @@ window.abrirHubExportacaoContextual = function() {
 
 function trocarAba(aba) {
     document.body.dataset.activeTab = aba;
+    if (window.AbaAnotacoesIndicator) window.AbaAnotacoesIndicator.ocultar();
 
     const pdfStage = document.getElementById('pdf-stage');
     if (pdfStage) pdfStage.style.display                       = aba === 'leitura'   ? 'flex'  : 'none';
@@ -3823,6 +4136,7 @@ function encerrarSessao() {
 
     // Limpeza de Estado do Cartucho do Número do Processo (Evitar State Leak)
     limparNumeroProcesso();
+    if (window.AbaAnotacoesIndicator) window.AbaAnotacoesIndicator.reset();
     window._nomeArquivoSugerido = null; // Reseta nome do backup
 
     ['btn-ferramenta-recorte', 'btn-ferramenta-desenho', 'btn-ferramenta-texto', 'btn-ferramenta-texto-composto', 'btn-novo-topico', 'btn-encerrar-sessao', 'btn-ferramenta-audio', 'btn-ferramenta-extrator', 'btn-visao-estruturada', 'btn-visao-minuta', 'btn-atualizar-pdf', 'btn-dividir-topico', 'btn-transitar-volumes']
@@ -3870,10 +4184,17 @@ async function retomarProcesso() {
         modoRetomada = true;
         _sessaoPossuiAudio = pacote.metadata.possuiAudio ?? false;
 
-        // Hook de Supressão: Garante que o usuário vá para o topo na restauração
-        if (window.TopicsManager && typeof window.TopicsManager.suprimirProximaRestauracao === 'function') {
-            window.TopicsManager.suprimirProximaRestauracao();
+        // Hook de Supressão: Limpa activeTabId residual para abrir sempre na primeira aba
+        // da esquerda para a direita (topicos[topicos.length - 1], contrato visual pós-AbaDnD)
+        if (window.TopicsManager) {
+            TopicsManager.setActiveTabId(null);
+            if (typeof TopicsManager.suprimirProximaRestauracao === 'function') {
+                TopicsManager.suprimirProximaRestauracao();
+            }
         }
+
+        const tabsHeader = document.getElementById('topics-tabs-header');
+        if (tabsHeader) tabsHeader.scrollLeft = 0;
 
         renderizarTopicos();
         habilitarFerramentasDeTrabalho();
@@ -3922,6 +4243,7 @@ async function novoProcesso(event) {
         if (window.PdfDrawingManager) window.PdfDrawingManager.reset();
         if (window.GeneralPinsManager) window.GeneralPinsManager.reset();
         topicos = [];
+        if (window.AbaAnotacoesIndicator) window.AbaAnotacoesIndicator.reset();
         BackupManager.encerrar();
         if (window.PecaContextManager) window.PecaContextManager.reset();
         if (window.ContratoManager) {
@@ -4434,6 +4756,9 @@ async function salvarAnotacao(
     
     const docBaseEfetivo = (docBase && docBase !== documento) ? docBase : null;
     const faseNova = identificarFaseMetodologica(documento, docBaseEfetivo);
+    const conteudoFinal = (tipo === 'texto' && window.JurisUtils?.limparFormatacaoSelecaoPDF)
+        ? window.JurisUtils.limparFormatacaoSelecaoPDF(conteudo)
+        : conteudo;
 
     const novaExtracao = {
         uuid: 'id-' + Math.random().toString(36).substr(2, 9) + '-' + Date.now().toString(36),
@@ -4444,7 +4769,7 @@ async function salvarAnotacao(
         pagina: rotuloPaginaFinal,
         paginaFisica: pageTarget,
         timestamp: Date.now(),
-        conteudo: conteudo,
+        conteudo: conteudoFinal,
         pjeId: metaDaPagina.pjeId,
         comentario: comentario
     };
@@ -4934,6 +5259,9 @@ window.AbaDnD = {
         const targetIndex = parseInt(targetElement.dataset.index);
         if (this.draggedIndex === targetIndex) return;
 
+        // CONTRATO DE ORDENAÇÃO VISUAL: #topics-tabs-header renderiza [...topicos].reverse(),
+        // logo topicos[topicos.length - 1] é a primeira aba da esquerda para a direita e prevalece
+        // na retomada de sessão e no fallback pós-exclusão.
         const [movido] = topicos.splice(this.draggedIndex, 1);
         topicos.splice(targetIndex, 0, movido);
 
