@@ -40,7 +40,7 @@
 }
 
 .pdf-page-container { background-color: var(--pdf-bg-color) !important; transition: background-color 0.3s ease; }
-.pdf-page-container canvas { mix-blend-mode: multiply; }
+.pdf-page-container > canvas:not(.pdf-redaction-canvas) { mix-blend-mode: multiply; }
 
 /* Indicação visual discreta para páginas com zoom/rotação ativos e estado de atualização off-DOM */
 .pdf-page-container.is-page-transformed {
@@ -5249,8 +5249,65 @@ MINI PLAYER DE ÁUDIO — MODAL FOCADO
     transition: opacity 0.18s ease;
 }
 
-.pdf-page-container .drawingLayer {
+/* Isolamento de empilhamento por página: permite que <canvas> (multiply) mescle
+   com o fundo Jasmine, sublinhados e desenhos abaixo dele, mantendo letras pretas 100% nítidas */
+.pdf-page-container {
+    isolation: isolate;
+}
+
+/* z-index: auto dissolve o stacking context de .highlightLayer para que sublinhados (1)
+   fiquem abaixo dos desenhos (2) enquanto badges/alfinetes permanecem clicáveis no topo (7+) */
+.pdf-page-container > .highlightLayer {
+    z-index: auto;
+}
+
+.pdf-page-container > .highlightLayer .pdf-highlight-rect {
+    z-index: 1;
+    mix-blend-mode: normal;
+}
+
+.pdf-page-container > .drawingLayer {
+    z-index: 2;
+    mix-blend-mode: normal;
+}
+
+.pdf-page-container > canvas:not(.pdf-redaction-canvas) {
+    z-index: 3;
     mix-blend-mode: multiply;
+    pointer-events: none;
+}
+
+.pdf-page-container > .textLayer {
+    z-index: 4;
+}
+
+/* Tarjas LGPD sempre acima de sublinhados (1), desenhos (2), canvas (3) e texto (4) */
+.pdf-page-container .pdf-redaction-canvas {
+    z-index: 5;
+}
+
+.pdf-page-container .pdf-redaction-focus-ring {
+    z-index: 6;
+}
+
+/* Mantém links clicáveis acima do texto sem bloquear a seleção nas demais áreas da página */
+.pdf-page-container > .annotationLayer {
+    z-index: 6;
+    pointer-events: none;
+}
+
+/* Bolinhas de anotação clicáveis acima da .textLayer e dos links */
+.pdf-page-container > .highlightLayer .pdf-annotation-badge {
+    z-index: 7;
+}
+
+.pdf-page-container > .highlightLayer .pdf-annotation-badge:hover {
+    z-index: 10;
+}
+
+.pdf-page-container > .annotationLayer section,
+.pdf-page-container > .annotationLayer .linkAnnotation > a {
+    pointer-events: auto;
 }
 
 .drawingLayer .pdf-drawing-stroke {
@@ -5259,6 +5316,13 @@ MINI PLAYER DE ÁUDIO — MODAL FOCADO
     stroke-linejoin: round;
     pointer-events: none;
     transition: opacity 0.14s ease, filter 0.14s ease;
+}
+
+/* Pré-visualização de arraste do Retângulo Arredondado (inspirada na ferramenta de recorte) */
+.drawingLayer .pdf-drawing-stroke.is-rect-preview {
+    fill: var(--preview-rect-fill, transparent);
+    fill-opacity: 0.10;
+    stroke-dasharray: 6 4;
 }
 
 .drawingLayer .pdf-drawing-halo {
@@ -5278,29 +5342,35 @@ MINI PLAYER DE ÁUDIO — MODAL FOCADO
     pointer-events: none;
 }
 
-/* ── ESCOPO 1: ABA PROCESSO (PDF) ── */
-body.modo-desenho-ativo[data-active-tab="leitura"] .pdf-page-container .textLayer,
-body.modo-desenho-ativo[data-active-tab="leitura"] .pdf-page-container .annotationLayer {
+/* ── ESCOPO 1: ABA PROCESSO (PDF) — neutraliza todas as camadas acima durante o modo desenho ── */
+body.modo-desenho-ativo[data-active-tab="leitura"] .pdf-page-container > .textLayer,
+body.modo-desenho-ativo[data-active-tab="leitura"] .pdf-page-container > .annotationLayer,
+body.modo-desenho-ativo[data-active-tab="leitura"] .pdf-page-container > .annotationLayer section,
+body.modo-desenho-ativo[data-active-tab="leitura"] .pdf-page-container > .annotationLayer .linkAnnotation > a,
+body.modo-desenho-ativo[data-active-tab="leitura"] .pdf-page-container > .highlightLayer .pdf-annotation-badge,
+body.modo-desenho-ativo[data-active-tab="leitura"] .pdf-page-container > .highlightLayer .pdf-extrator-pin {
     pointer-events: none;
     user-select: none;
 }
 
-body.modo-desenho-ativo[data-active-tab="leitura"] .pdf-page-container .drawingLayer {
+/* Mantém .drawingLayer em z-index: 2 (acima dos sublinhados e abaixo do <canvas>) mesmo desenhando,
+   preservando o texto preto legível em tempo real durante o arraste */
+body.modo-desenho-ativo[data-active-tab="leitura"] .pdf-page-container > .drawingLayer {
     pointer-events: auto;
-    z-index: 15;
+    z-index: 2;
     cursor: var(--drawing-cursor, crosshair);
 }
 
-body.modo-desenho-ativo.modo-desenho-borracha[data-active-tab="leitura"] .pdf-page-container .drawingLayer {
+body.modo-desenho-ativo.modo-desenho-borracha[data-active-tab="leitura"] .pdf-page-container > .drawingLayer {
     cursor: default;
 }
 
-body.modo-desenho-ativo.modo-desenho-borracha[data-active-tab="leitura"] .pdf-page-container .drawingLayer .pdf-drawing-hit {
+body.modo-desenho-ativo.modo-desenho-borracha[data-active-tab="leitura"] .pdf-page-container > .drawingLayer .pdf-drawing-hit {
     pointer-events: stroke;
     cursor: pointer;
 }
 
-body.modo-desenho-ativo.modo-desenho-borracha[data-active-tab="leitura"] .pdf-page-container .drawingLayer .pdf-drawing-item:hover .pdf-drawing-stroke {
+body.modo-desenho-ativo.modo-desenho-borracha[data-active-tab="leitura"] .pdf-page-container > .drawingLayer .pdf-drawing-item:hover .pdf-drawing-stroke {
     opacity: 0.38;
     stroke-dasharray: 6 4;
     filter: drop-shadow(0 0 2px rgba(239, 68, 68, 0.75));
@@ -5400,9 +5470,9 @@ body.modo-desenho-ativo.modo-desenho-borracha.notes-drawings-hidden[data-active-
     align-items: center;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 8px;
+    gap: 6px;
     max-width: calc(100% - 140px);
-    padding: 7px 10px;
+    padding: 6px 9px;
     background: rgba(255, 255, 255, 0.95);
     border: 1px solid var(--border-color);
     border-radius: 12px;
@@ -5424,7 +5494,7 @@ body:has(#multi-capture-dock[data-visible="true"]) .pdf-drawing-dock {
 .drawing-dock-group {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
 }
 
 .drawing-dock-sep {
@@ -5538,10 +5608,10 @@ body:has(#multi-capture-dock[data-visible="true"]) .pdf-drawing-dock {
     border-color: var(--trt-blue-mid);
 }
 
-/* Swatches das 5 cores */
+/* Swatches das 6 cores */
 .drawing-color-swatch {
-    width: 22px;
-    height: 22px;
+    width: 20px;
+    height: 20px;
     border-radius: 50%;
     border: 2px solid rgba(255, 255, 255, 0.95);
     background: var(--swatch-color, #c62828);
@@ -5630,6 +5700,12 @@ body:has(#multi-capture-dock[data-visible="true"]) .pdf-drawing-dock {
 
 .pdf-drawings-hidden-pill[hidden] {
     display: none;
+}
+
+@media (max-width: 900px) {
+    .drawing-dock-sep {
+        display: none;
+    }
 }
 
 @media (max-width: 768px) {
@@ -6500,18 +6576,272 @@ details.export-editorial-bar[open] .export-editorial-chevron svg {
     line-height: 1.4;
 }
 
-.popup-polo-footer-actions {
+/* ================================================
+   SELETOR VISUAL DE GRUPOS DE IDEIAS (CÍRCULOS NUMERADOS)
+   ================================================ */
+.agrupamento-box {
     display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.agrupamento-radio-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.agrupamento-radio-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.80rem;
+    color: var(--text-dark);
+    cursor: pointer;
+    user-select: none;
+}
+
+.idea-group-picker {
+    display: flex;
+    align-items: flex-start;
     gap: 8px;
-    margin-top: 4px;
+    padding: 5px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+    background: #f8fafc;
+    transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
 }
 
-.popup-polo-footer-actions .chip-btn {
-    flex: 1 1 0;
+/* Mantida após .idea-group-picker para garantir precedência sobre display: flex */
+.idea-group-picker[hidden] {
+    display: none;
 }
 
-@media (max-width: 440px) {
-    .popup-polo-footer-actions {
-        flex-direction: column;
+.idea-group-picker.is-agrupar-active {
+    border-color: var(--trt-blue-mid);
+    background: #f0f6fc;
+    box-shadow: 0 0 0 2px rgba(26, 58, 92, 0.08);
+}
+
+/* Campo manual compacto (provisório) alinhado à primeira linha de círculos */
+.topic-select.idea-manual-input {
+    width: 52px;
+    height: 30px;
+    margin-top: 6px;
+    padding: 4px 6px;
+    text-align: center;
+    font-size: 0.82rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+    background: #ffffff;
+    cursor: text;
+    appearance: textfield;
+}
+
+.topic-select.idea-manual-input::-webkit-outer-spin-button,
+.topic-select.idea-manual-input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+.topic-select.idea-manual-input:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    background: #f1f5f9;
+}
+
+.topic-select.idea-manual-input.is-invalid {
+    border-color: #d32f2f;
+    background: #fff5f5;
+    color: #b71c1c;
+}
+
+.idea-picker-divider {
+    width: 1px;
+    align-self: stretch;
+    min-height: 30px;
+    margin: 4px 0;
+    background: #cbd5e1;
+    flex-shrink: 0;
+}
+
+/* Padding 7px 8px protege 100% o anel de seleção (projeção ~4.9px) contra clipping do overflow-y */
+.idea-circles-list {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-height: 92px;
+    overflow-y: auto;
+    padding: 7px 8px;
+    scrollbar-width: thin;
+    scrollbar-color: #cbd5e1 transparent;
+}
+
+.idea-circles-list::-webkit-scrollbar { width: 5px; }
+.idea-circles-list::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+
+.idea-circles-empty {
+    font-size: 0.74rem;
+    color: #64748b;
+    font-style: italic;
+    line-height: 1.4;
+    padding: 4px 2px;
+}
+
+/* Círculo numerado espelhando a cor do tópico */
+.idea-circle-btn {
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    padding: 0;
+    border-radius: 50%;
+    border: 1.5px solid rgba(15, 23, 42, 0.22);
+    background-color: var(--idea-circle-bg, var(--trt-blue));
+    color: var(--idea-circle-fg, #ffffff);
+    font-family: var(--font-ui);
+    font-size: 0.78rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    user-select: none;
+    box-shadow: 0 2px 5px rgba(15, 23, 42, 0.16);
+    transition: transform 0.15s ease, opacity 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.idea-circle-btn:hover {
+    transform: scale(1.08);
+    box-shadow: 0 3px 8px rgba(15, 23, 42, 0.24);
+}
+
+.idea-circle-btn:active {
+    transform: scale(0.94);
+}
+
+.idea-circle-btn:focus-visible {
+    outline: 2px solid var(--trt-blue);
+    outline-offset: 2px;
+}
+
+/* Separação figura-fundo quando há um círculo ativo */
+.idea-circles-list.has-selection .idea-circle-btn:not(.is-selected) {
+    opacity: 0.50;
+}
+
+.idea-circles-list.has-selection .idea-circle-btn:not(.is-selected):hover,
+.idea-circles-list.has-selection .idea-circle-btn:not(.is-selected):focus-visible {
+    opacity: 1;
+}
+
+.idea-circle-btn.is-selected {
+    transform: scale(1.08);
+    border-color: var(--trt-blue);
+    box-shadow: 0 0 0 2px #ffffff, 0 0 0 3.5px var(--trt-blue);
+    opacity: 1;
+}
+
+/* Tooltip flutuante fixo no <body> (imune ao overflow-y: auto dos modais) */
+.idea-picker-tooltip {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: var(--z-toast, 7000);
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 9px;
+    width: max-content;
+    max-width: min(320px, calc(100vw - 24px));
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--trt-blue, #1a3a5c);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(4px);
+    transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+}
+
+.idea-picker-tooltip.is-visible {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+}
+
+.idea-picker-tooltip::before {
+    content: '';
+    position: absolute;
+    bottom: -6px;
+    left: var(--tooltip-arrow-left, 50%);
+    transform: translateX(-50%);
+    border-width: 6px 6px 0 6px;
+    border-style: solid;
+    border-color: var(--trt-blue, #1a3a5c) transparent transparent transparent;
+}
+
+.idea-picker-tooltip.is-flipped::before {
+    bottom: auto;
+    top: -6px;
+    border-width: 0 6px 6px 6px;
+    border-color: transparent transparent var(--trt-blue, #1a3a5c) transparent;
+}
+
+.idea-picker-tooltip__dot {
+    width: 10px;
+    height: 10px;
+    margin-top: 3px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    border: 1.5px solid rgba(255, 255, 255, 0.8);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+
+.idea-picker-tooltip__body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.idea-picker-tooltip__kicker {
+    font-size: 0.64rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: rgba(255, 255, 255, 0.72);
+    line-height: 1.2;
+}
+
+.idea-picker-tooltip__thesis {
+    font-size: 0.80rem;
+    font-weight: 600;
+    line-height: 1.38;
+    color: #ffffff;
+    white-space: normal;
+    word-break: break-word;
+}
+
+.idea-picker-tooltip__thesis.is-empty {
+    font-weight: 400;
+    font-style: italic;
+    color: rgba(226, 232, 240, 0.82);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .idea-group-picker,
+    .idea-circle-btn,
+    .idea-picker-tooltip {
+        transition: none;
     }
 }
