@@ -1684,6 +1684,9 @@ window.FavoritosPanelManager = (function () {
         const transitarBackdrop = document.getElementById('transitar-volumes-backdrop');
         if (transitarBackdrop && transitarBackdrop.classList.contains('is-active')) return true;
 
+        const excluirVolBackdrop = document.getElementById('excluir-volume-backdrop');
+        if (excluirVolBackdrop && excluirVolBackdrop.classList.contains('is-active')) return true;
+
         const thesisModal = document.getElementById('modal-redirecionar-nos-tese');
         if (thesisModal && (thesisModal.style.display === 'flex' || thesisModal.style.display === 'block')) return true;
 
@@ -1925,7 +1928,12 @@ window.FavoritosPanelManager = (function () {
             _focusRafId = null;
         }
 
-        abrirBarraInclusao();
+        const page = _obterPaginaAtual();
+        const sugestaoNome = (page && window.PecaContextManager?.obterTituloSugeridoParaFavorito)
+            ? window.PecaContextManager.obterTituloSugeridoParaFavorito(page)
+            : '';
+
+        abrirBarraInclusao({ sugestaoNome });
     }
 
     function fechar(devolverFoco = true) {
@@ -2010,7 +2018,7 @@ window.FavoritosPanelManager = (function () {
         else abrirBarraInclusao();
     }
 
-    function abrirBarraInclusao() {
+    function abrirBarraInclusao(opcoes = {}) {
         if (!_obterPdfDoc()) {
             if (typeof exibirToast === 'function') exibirToast('Carregue um PDF para marcar documentos.', 'aviso');
             return;
@@ -2029,6 +2037,10 @@ window.FavoritosPanelManager = (function () {
         }
 
         const rotulo = _obterRotuloPagina(page);
+        const sugestaoNome = (opcoes && typeof opcoes.sugestaoNome === 'string')
+            ? opcoes.sugestaoNome.trim().slice(0, MAX_NOME_LEN)
+            : '';
+
         _paginaPendente = page;
         _rotuloPendente = rotulo;
         _barraInclusaoAberta = true;
@@ -2046,9 +2058,16 @@ window.FavoritosPanelManager = (function () {
         if (btnAbrir) btnAbrir.setAttribute('aria-expanded', 'true');
 
         if (nomeInput) {
-            nomeInput.value = '';
+            // Ctrl+Clique na Estrela pré-preenche com cursor no final para acréscimo imediato de observação;
+            // clique simples -> botão '+' mantém o campo vazio para entrada 100% manual.
+            nomeInput.value = sugestaoNome;
             requestAnimationFrame(() => {
-                if (_barraInclusaoAberta) nomeInput.focus({ preventScroll: true });
+                if (!_barraInclusaoAberta) return;
+                nomeInput.focus({ preventScroll: true });
+                if (sugestaoNome) {
+                    const fim = nomeInput.value.length;
+                    nomeInput.setSelectionRange(fim, fim);
+                }
             });
         }
     }
@@ -2907,7 +2926,7 @@ window.PecaContextManager = (function () {
     const getParserVersion = () =>
         (window.PjeParser && Number.isInteger(window.PjeParser.PARSER_VERSION))
             ? window.PjeParser.PARSER_VERSION
-            : 5;
+            : 6;
 
     const PECAS_PRINCIPAIS = Object.freeze([
         'embargosAutora',
@@ -2966,7 +2985,40 @@ window.PecaContextManager = (function () {
     let _contrarrazoes = [];
     let _despachosPosDecisao = [];
     let _idsPorPaginaInicio = {};
+    let _titulosPorPaginaInicio = {};
+    let _tiposPorPaginaInicio = {};
+    let _atosMultiplosPorPagina = {};
+    let _paginasFimEstimado = [];
     let _intervalosSumario = _criarIntervalosSumarioVazios();
+
+    // Feature flag de controle da Fase 3: ativar após validar o contrato de `origem: 'sumario_generico'`
+    // no módulo consumidor externo (ed_interaction-tools.js / popup de classificação).
+    const HABILITAR_SUGESTOES_SUMARIO_GENERICO = true;
+
+    const _sanitizarMapaTexto = (obj) => {
+        if (!obj || typeof obj !== 'object') return {};
+        const limpo = {};
+        Object.entries(obj).forEach(([k, v]) => {
+            const pag = parseInt(k, 10);
+            if (Number.isInteger(pag) && pag > 0 && typeof v === 'string' && v.trim()) {
+                limpo[pag] = v.trim();
+            }
+        });
+        return limpo;
+    };
+
+    const _sanitizarMapaContagem = (obj) => {
+        if (!obj || typeof obj !== 'object') return {};
+        const limpo = {};
+        Object.entries(obj).forEach(([k, v]) => {
+            const pag = parseInt(k, 10);
+            const qtd = parseInt(v, 10);
+            if (Number.isInteger(pag) && pag > 0 && Number.isInteger(qtd) && qtd > 1) {
+                limpo[pag] = qtd;
+            }
+        });
+        return limpo;
+    };
     let _intervalos = _criarIntervalosVazios();
     let _intervalosSecundariosGerais = [];
     let _intervalosFavoritos = [];
@@ -3380,6 +3432,10 @@ window.PecaContextManager = (function () {
             contrarrazoes: clonarLista(_contrarrazoes),
             despachosPosDecisao: clonarLista(_despachosPosDecisao),
             idsPorPaginaInicio: { ..._idsPorPaginaInicio },
+            titulosPorPaginaInicio: { ..._titulosPorPaginaInicio },
+            tiposPorPaginaInicio: { ..._tiposPorPaginaInicio },
+            atosMultiplosPorPagina: { ..._atosMultiplosPorPagina },
+            paginasFimEstimado: _paginasFimEstimado.slice(),
             intervalos: intervalosClone
         };
     }
@@ -3426,6 +3482,10 @@ window.PecaContextManager = (function () {
         _idsPorPaginaInicio = (dados.idsPorPaginaInicio && typeof dados.idsPorPaginaInicio === 'object')
             ? { ...dados.idsPorPaginaInicio }
             : {};
+        _titulosPorPaginaInicio = _sanitizarMapaTexto(dados.titulosPorPaginaInicio);
+        _tiposPorPaginaInicio = _sanitizarMapaTexto(dados.tiposPorPaginaInicio);
+        _atosMultiplosPorPagina = _sanitizarMapaContagem(dados.atosMultiplosPorPagina);
+        _paginasFimEstimado = _sanitizarFronteiras(dados.paginasFimEstimado);
 
         _intervalos = _criarIntervalosVazios();
         if (dados.intervalos && typeof dados.intervalos === 'object') {
@@ -3481,6 +3541,10 @@ window.PecaContextManager = (function () {
         _contrarrazoes = [];
         _despachosPosDecisao = [];
         _idsPorPaginaInicio = {};
+        _titulosPorPaginaInicio = {};
+        _tiposPorPaginaInicio = {};
+        _atosMultiplosPorPagina = {};
+        _paginasFimEstimado = [];
         _intervalosSumario = _criarIntervalosSumarioVazios();
         _intervalos = _criarIntervalosVazios();
         _intervalosSecundariosGerais = [];
@@ -3510,6 +3574,10 @@ window.PecaContextManager = (function () {
         _contrarrazoes = [];
         _despachosPosDecisao = [];
         _idsPorPaginaInicio = {};
+        _titulosPorPaginaInicio = {};
+        _tiposPorPaginaInicio = {};
+        _atosMultiplosPorPagina = {};
+        _paginasFimEstimado = [];
         _intervalosSumario = _criarIntervalosSumarioVazios();
         _intervalos = _criarIntervalosVazios();
         _intervalosSecundariosGerais = [];
@@ -3544,6 +3612,17 @@ window.PecaContextManager = (function () {
         if (!paginasCompativeis || !hashCompativel) return true;
         if (!_analisado) return true;
         return _versao !== versaoAtual;
+    }
+
+    /**
+     * Identifica se o sumário em memória já é válido para o PDF atual e precisa apenas
+     * de enriquecimento silencioso de versão (ex.: backup v5 -> v6), sem tocar em atalhos FAB.
+     */
+    function isUpgradeDeVersao(pdfHashAtual, totalPaginasAtual) {
+        if (!_analisado || !_encontrado || _versao <= 0) return false;
+        const paginasCompativeis = _totalPaginasPdf === 0 || !totalPaginasAtual || _totalPaginasPdf === totalPaginasAtual;
+        const hashCompativel = !pdfHashAtual || !_pdfHash || _pdfHash === pdfHashAtual;
+        return paginasCompativeis && hashCompativel && _versao < getParserVersion();
     }
 
     function iniciarTokenAnalise() {
@@ -3592,6 +3671,10 @@ window.PecaContextManager = (function () {
         _idsPorPaginaInicio = (resultado.idsPorPaginaInicio && typeof resultado.idsPorPaginaInicio === 'object')
             ? { ...resultado.idsPorPaginaInicio }
             : {};
+        _titulosPorPaginaInicio = _sanitizarMapaTexto(resultado.titulosPorPaginaInicio);
+        _tiposPorPaginaInicio = _sanitizarMapaTexto(resultado.tiposPorPaginaInicio);
+        _atosMultiplosPorPagina = _sanitizarMapaContagem(resultado.atosMultiplosPorPagina);
+        _paginasFimEstimado = _sanitizarFronteiras(resultado.paginasFimEstimado);
 
         const ivRes = resultado.intervalos || {};
         const ivAcordao = ivRes.acordao || ivRes.sentenca || null;
@@ -3602,11 +3685,15 @@ window.PecaContextManager = (function () {
         };
     }
 
-    // Atualiza o sumário sem mutar botões FAB (usado pela Bridge quando necessário)
+    // Atualiza o sumário sem mutar botões FAB (usado no upgrade silencioso e pela Bridge)
     function atualizarSumarioSilencioso(resultado, pdfHashAtual) {
         if (!resultado || typeof resultado !== 'object') return;
         _hidratarEstadoSumarioPuro(resultado, pdfHashAtual);
-        reconciliarEmbargosComAlfinete({ preencherAtalhos: false, atualizarUI: true });
+        const res = reconciliarEmbargosComAlfinete({ preencherAtalhos: false, atualizarUI: false });
+        atualizarEstadoNavegacao(null, true);
+        if (res?.atualizouIntervalo && window.ShortcutManager && typeof ShortcutManager.updateUI === 'function') {
+            ShortcutManager.updateUI();
+        }
     }
 
     function aplicarResultadoSumario(resultado, pdfHashAtual) {
@@ -3831,7 +3918,25 @@ window.PecaContextManager = (function () {
     function obterSugestaoExtratorParaPagina(pageNum) {
         if (!Number.isInteger(pageNum) || pageNum <= 0) return null;
         const peca = obterPecaAtiva(pageNum);
-        if (!peca) return null;
+        if (!peca) {
+            if (!HABILITAR_SUGESTOES_SUMARIO_GENERICO) return null;
+            const docSumario = obterDocumentoSumarioParaPagina(pageNum);
+            if (!docSumario || docSumario.origem !== 'sumario_generico' || !docSumario.tituloReal) return null;
+            const cl = window.JurisPecas?.classificarTituloSumario?.(docSumario.tituloReal, docSumario.tipoColunaNorm);
+            if (!cl) return null;
+            return {
+                rotulo: docSumario.tituloReal,
+                inicio: docSumario.inicio,
+                fim: docSumario.fim,
+                fimEstimado: Boolean(docSumario.fimEstimado),
+                origem: 'sumario_generico',
+                docTipo: cl.extratorDocTipo,
+                docLabel: cl.extratorDocLabel || null,
+                polo: cl.extratorPolo ?? null,
+                fabKey: null,
+                ambiguidade: cl.extratorAmbiguidade || null
+            };
+        }
 
         const base = {
             rotulo: peca.rotulo, inicio: peca.inicio, fim: peca.fim,
@@ -3903,7 +4008,26 @@ window.PecaContextManager = (function () {
     function obterSugestaoClassificacaoParaPagina(pageNum) {
         if (!Number.isInteger(pageNum) || pageNum <= 0) return null;
         const peca = obterPecaAtiva(pageNum);
-        if (!peca) return null;
+        if (!peca) {
+            if (!HABILITAR_SUGESTOES_SUMARIO_GENERICO) return null;
+            const docSumario = obterDocumentoSumarioParaPagina(pageNum);
+            if (!docSumario || docSumario.origem !== 'sumario_generico' || !docSumario.tituloReal) return null;
+            const cl = window.JurisPecas?.classificarTituloSumario?.(docSumario.tituloReal, docSumario.tipoColunaNorm);
+            if (!cl) return null;
+            return {
+                rotuloPeca: docSumario.tituloReal,
+                inicio: docSumario.inicio,
+                fim: docSumario.fim,
+                fimEstimado: Boolean(docSumario.fimEstimado),
+                origem: 'sumario_generico',
+                docLabel: cl.docLabel,
+                fase: cl.fase,
+                poloSugerido: cl.poloSugerido,
+                isPoloAmbiguo: Boolean(cl.isPoloAmbiguo),
+                nomeManualSugerido: cl.nomeManualSugerido || null,
+                exigirTerceiroHint: Boolean(cl.exigirTerceiroHint)
+            };
+        }
 
         const base = {
             rotuloPeca: peca.rotulo, inicio: peca.inicio, fim: peca.fim,
@@ -3999,6 +4123,161 @@ window.PecaContextManager = (function () {
         if (btnAtivo) btnAtivo.classList.add('is-reading-piece');
     }
 
+    function _obterFronteirasNavegaveis(totalPags) {
+        if (!_encontrado || !Number.isInteger(totalPags) || totalPags <= 0) return [];
+        const pontos = [];
+        if (_fronteirasSumario.length > 0 && _fronteirasSumario[0] > 1) {
+            pontos.push(1);
+        }
+        for (let i = 0; i < _fronteirasSumario.length; i++) {
+            const p = _fronteirasSumario[i];
+            if (p >= 1 && p <= totalPags) pontos.push(p);
+        }
+        if (Number.isInteger(_primeiraPaginaSumario) && _primeiraPaginaSumario >= 1 && _primeiraPaginaSumario <= totalPags) {
+            pontos.push(_primeiraPaginaSumario);
+        }
+        return Array.from(new Set(pontos)).sort((a, b) => a - b);
+    }
+
+    function obterDocumentoSumarioParaPagina(pageNum) {
+        if (!_encontrado || !Number.isInteger(pageNum) || pageNum <= 0) return null;
+        const totalPags = window.PdfEngine?.getPdfDoc?.()?.numPages || _totalPaginasPdf || 0;
+        if (totalPags > 0 && pageNum > totalPags) return null;
+
+        if (_fronteirasSumario.length > 0 && pageNum < _fronteirasSumario[0]) {
+            return {
+                type: 'sumario:capa',
+                fabKey: null,
+                pulseVariant: null,
+                origem: 'sumario_borda',
+                rotulo: 'Capa do Processo',
+                tituloReal: null,
+                tipoColunaNorm: '',
+                inicio: 1,
+                fim: _fronteirasSumario[0] - 1,
+                fimEstimado: false,
+                qtdAtos: 1
+            };
+        }
+
+        if (Number.isInteger(_primeiraPaginaSumario) && pageNum >= _primeiraPaginaSumario && totalPags >= _primeiraPaginaSumario) {
+            return {
+                type: 'sumario:indice',
+                fabKey: null,
+                pulseVariant: null,
+                origem: 'sumario_borda',
+                rotulo: 'Sumário PJe',
+                tituloReal: null,
+                tipoColunaNorm: '',
+                inicio: _primeiraPaginaSumario,
+                fim: totalPags,
+                fimEstimado: false,
+                qtdAtos: 1
+            };
+        }
+
+        const iv = _resolverIntervaloPorFronteiras(pageNum, _fronteirasSumario, _primeiraPaginaSumario, totalPags);
+        if (!iv) return null;
+
+        const tituloReal = (typeof _titulosPorPaginaInicio[iv.inicio] === 'string' && _titulosPorPaginaInicio[iv.inicio].trim())
+            ? _titulosPorPaginaInicio[iv.inicio].trim()
+            : null;
+        const tipoColunaNorm = typeof _tiposPorPaginaInicio[iv.inicio] === 'string'
+            ? _tiposPorPaginaInicio[iv.inicio]
+            : '';
+        const qtdAtos = Number.isInteger(_atosMultiplosPorPagina[iv.inicio]) && _atosMultiplosPorPagina[iv.inicio] > 1
+            ? _atosMultiplosPorPagina[iv.inicio]
+            : 1;
+        const fimEstimadoPorLink = _paginasFimEstimado.includes(iv.inicio);
+
+        return {
+            type: `sumario:doc:${iv.inicio}`,
+            fabKey: null,
+            pulseVariant: null,
+            origem: 'sumario_generico',
+            rotulo: tituloReal || 'Documento do processo',
+            tituloReal,
+            tipoColunaNorm,
+            inicio: iv.inicio,
+            fim: iv.fim,
+            fimEstimado: Boolean(iv.fimEstimado || fimEstimadoPorLink),
+            qtdAtos
+        };
+    }
+
+    function obterAlvoNavegacao(pageNum) {
+        const pecaPrincipal = obterPecaAtiva(pageNum);
+        if (pecaPrincipal) {
+            return { peca: pecaPrincipal, isPrincipalOuFavorita: true };
+        }
+        const docSumario = obterDocumentoSumarioParaPagina(pageNum);
+        if (docSumario) {
+            return { peca: docSumario, isPrincipalOuFavorita: false };
+        }
+        return null;
+    }
+
+    /**
+     * Prioridade corrigida: peça ativa já qualificada (Tiers 1–4) prevalece
+     * sobre o título genérico do sumário (Tier 5).
+     */
+    function obterTituloSugeridoParaFavorito(pageNum) {
+        if (!Number.isInteger(pageNum) || pageNum <= 0) return '';
+        const peca = obterPecaAtiva(pageNum);
+        if (peca?.rotulo) return peca.rotulo;
+
+        const docSumario = obterDocumentoSumarioParaPagina(pageNum);
+        if (!docSumario) return '';
+        if (docSumario.origem === 'sumario_generico') {
+            return docSumario.tituloReal || '';
+        }
+        return docSumario.rotulo || '';
+    }
+
+    function _formatarTooltipEAriaNavegacao(peca, direcao, labelPag, incluirShiftHint = true) {
+        const totalPagsDoc = Math.max(1, (peca.fim - peca.inicio) + 1);
+        const sufixoAtos = peca.qtdAtos > 1 ? ` (+${peca.qtdAtos - 1})` : '';
+        const sufixoPags = totalPagsDoc > 1 ? ` · ${totalPagsDoc} págs.` : '';
+        const sufixoEst = (direcao === 'fim' && peca.fimEstimado) ? ', fim estimado' : '';
+        const prefixo = direcao === 'inicio' ? 'Início' : 'Fim';
+        const linhaPrincipal = `${prefixo}: ${peca.rotulo}${sufixoAtos} (fl. ${labelPag}${sufixoPags}${sufixoEst})`;
+        const atalhoBase = direcao === 'inicio' ? '[Alt+PgUp]' : '[Alt+PgDn]';
+        const atalhoShift = incluirShiftHint
+            ? (direcao === 'inicio' ? ' · [Shift+Clique] Doc. anterior' : ' · [Shift+Clique] Próximo doc.')
+            : '';
+        return {
+            tooltip: `${linhaPrincipal}\n${atalhoBase}${atalhoShift}`,
+            ariaLabel: linhaPrincipal
+        };
+    }
+
+    /**
+     * Ponto único de mutação visual/ARIA dos botões #btn-scroll-top e #btn-scroll-bottom.
+     * Elimina qualquer risco de classes ou atributos residuais entre trocas de aba/estado.
+     */
+    function _aplicarVisualBotoesNavegacao(btnTop, btnBot, estado) {
+        const CLASSES_GERENCIADAS = ['is-hidden', 'is-piece-inactive', 'is-piece-active', 'is-piece-muted-navigable'];
+        const aplicarEm = (btn, cfg) => {
+            btn.classList.remove(...CLASSES_GERENCIADAS);
+            if (cfg.hidden) btn.classList.add('is-hidden');
+            if (cfg.modo === 'active') btn.classList.add('is-piece-active');
+            else if (cfg.modo === 'muted-navigable') btn.classList.add('is-piece-inactive', 'is-piece-muted-navigable');
+            else if (cfg.modo === 'disabled') btn.classList.add('is-piece-inactive');
+
+            if (cfg.disabled) btn.setAttribute('aria-disabled', 'true');
+            else btn.removeAttribute('aria-disabled');
+
+            if (cfg.tooltip) btn.setAttribute('data-tooltip', cfg.tooltip);
+            else btn.removeAttribute('data-tooltip');
+
+            btn.title = cfg.title ?? '';
+            if (cfg.ariaLabel) btn.setAttribute('aria-label', cfg.ariaLabel);
+        };
+
+        aplicarEm(btnTop, estado.top);
+        aplicarEm(btnBot, estado.bottom);
+    }
+
     function atualizarEstadoNavegacao(pageNum = null, forcar = false) {
         const btnTop = document.getElementById('btn-scroll-top');
         const btnBot = document.getElementById('btn-scroll-bottom');
@@ -4007,18 +4286,13 @@ window.PecaContextManager = (function () {
         const activeTab = document.body.dataset.activeTab || 'leitura';
 
         if (activeTab === 'historico') {
-            [btnTop, btnBot].forEach(btn => {
-                btn.classList.remove('is-piece-inactive', 'is-piece-active');
-                btn.removeAttribute('aria-disabled');
-                btn.removeAttribute('data-tooltip');
+            _aplicarVisualBotoesNavegacao(btnTop, btnBot, {
+                top:    { modo: 'plain', disabled: false, hidden: false, tooltip: null, title: 'Voltar ao Topo', ariaLabel: 'Voltar ao Topo' },
+                bottom: { modo: 'plain', disabled: false, hidden: false, tooltip: null, title: 'Ir para o Final', ariaLabel: 'Ir para o Final' }
             });
-            btnTop.title = 'Voltar ao Topo';
-            btnBot.title = 'Ir para o Final';
-
             _ultimaPecaAtiva = null;
             sincronizarPulsoAtivo();
             _ultimoCacheUI = 'historico';
-
             if (typeof checkScrollFabState === 'function') checkScrollFabState();
             return;
         }
@@ -4026,14 +4300,10 @@ window.PecaContextManager = (function () {
         const pdfDoc = window.PdfEngine ? PdfEngine.getPdfDoc() : null;
         if (!pdfDoc) {
             if (!forcar && _ultimoCacheUI === 'leitura:sem-pdf') return;
-            [btnTop, btnBot].forEach(btn => {
-                btn.classList.remove('is-piece-inactive', 'is-piece-active');
-                btn.removeAttribute('aria-disabled');
-                btn.removeAttribute('data-tooltip');
-                btn.classList.add('is-hidden');
+            _aplicarVisualBotoesNavegacao(btnTop, btnBot, {
+                top:    { modo: 'plain', disabled: false, hidden: true, tooltip: null, title: 'Voltar ao Topo', ariaLabel: 'Voltar ao Topo' },
+                bottom: { modo: 'plain', disabled: false, hidden: true, tooltip: null, title: 'Ir para o Final', ariaLabel: 'Ir para o Final' }
             });
-            btnTop.title = 'Voltar ao Topo';
-            btnBot.title = 'Ir para o Final';
             _ultimaPecaAtiva = null;
             sincronizarPulsoAtivo();
             _ultimoCacheUI = 'leitura:sem-pdf';
@@ -4051,12 +4321,9 @@ window.PecaContextManager = (function () {
             _ultimoCacheUI = cacheKey;
             _ultimaPecaAtiva = null;
 
-            [btnTop, btnBot].forEach(btn => {
-                btn.classList.remove('is-hidden', 'is-piece-active');
-                btn.classList.add('is-piece-inactive');
-                btn.setAttribute('aria-disabled', 'true');
-                btn.title = '';
-                btn.setAttribute('data-tooltip', 'Analisando sumário do processo...');
+            _aplicarVisualBotoesNavegacao(btnTop, btnBot, {
+                top:    { modo: 'disabled', disabled: true, hidden: false, tooltip: 'Analisando sumário do processo...', title: '', ariaLabel: 'Analisando sumário do processo' },
+                bottom: { modo: 'disabled', disabled: true, hidden: false, tooltip: 'Analisando sumário do processo...', title: '', ariaLabel: 'Analisando sumário do processo' }
             });
             sincronizarPulsoAtivo();
             return;
@@ -4066,26 +4333,19 @@ window.PecaContextManager = (function () {
             const pecaFallback = _temAlgumIntervalo() ? obterPecaAtiva(paginaAtual) : null;
 
             if (pecaFallback) {
-                const cacheKey = `leitura:legado-peca:${pecaFallback.type}:${pecaFallback.fabKey || 'none'}:${pecaFallback.pulseVariant || 'none'}:${pecaFallback.rotulo}:${pecaFallback.inicio}-${pecaFallback.fim}`;
+                const labelIni = typeof PdfEngine.getDisplayLabel === 'function' ? PdfEngine.getDisplayLabel(pecaFallback.inicio) : pecaFallback.inicio;
+                const labelFim = typeof PdfEngine.getDisplayLabel === 'function' ? PdfEngine.getDisplayLabel(pecaFallback.fim) : pecaFallback.fim;
+                const cacheKey = `leitura:legado-peca:${pecaFallback.type}:${pecaFallback.fabKey || 'none'}:${pecaFallback.pulseVariant || 'none'}:${pecaFallback.rotulo}:${pecaFallback.inicio}-${pecaFallback.fim}:${labelIni}-${labelFim}`;
                 if (!forcar && _ultimoCacheUI === cacheKey) return;
                 _ultimoCacheUI = cacheKey;
                 _ultimaPecaAtiva = pecaFallback;
 
-                const labelIni = typeof PdfEngine.getDisplayLabel === 'function'
-                    ? PdfEngine.getDisplayLabel(pecaFallback.inicio)
-                    : pecaFallback.inicio;
-                const labelFim = typeof PdfEngine.getDisplayLabel === 'function'
-                    ? PdfEngine.getDisplayLabel(pecaFallback.fim)
-                    : pecaFallback.fim;
-
-                [btnTop, btnBot].forEach(btn => {
-                    btn.classList.remove('is-hidden', 'is-piece-inactive');
-                    btn.removeAttribute('aria-disabled');
-                    btn.classList.add('is-piece-active');
-                    btn.title = '';
+                const infoIni = _formatarTooltipEAriaNavegacao(pecaFallback, 'inicio', labelIni, false);
+                const infoFim = _formatarTooltipEAriaNavegacao(pecaFallback, 'fim', labelFim, false);
+                _aplicarVisualBotoesNavegacao(btnTop, btnBot, {
+                    top:    { modo: 'active', disabled: false, hidden: false, tooltip: infoIni.tooltip, title: '', ariaLabel: infoIni.ariaLabel },
+                    bottom: { modo: 'active', disabled: false, hidden: false, tooltip: infoFim.tooltip, title: '', ariaLabel: infoFim.ariaLabel }
                 });
-                btnTop.setAttribute('data-tooltip', `Início: ${pecaFallback.rotulo} (fl. ${labelIni})\n[Alt+PgUp]`);
-                btnBot.setAttribute('data-tooltip', `Fim: ${pecaFallback.rotulo} (fl. ${labelFim})\n[Alt+PgDn]`);
                 sincronizarPulsoAtivo();
                 return;
             }
@@ -4097,59 +4357,48 @@ window.PecaContextManager = (function () {
             _ultimoCacheUI = cacheKey;
             _ultimaPecaAtiva = null;
 
-            [btnTop, btnBot].forEach(btn => {
-                btn.classList.remove('is-piece-inactive');
-                btn.removeAttribute('aria-disabled');
-                btn.classList.add('is-piece-active');
-                btn.title = '';
+            _aplicarVisualBotoesNavegacao(btnTop, btnBot, {
+                top:    { modo: 'active', disabled: false, hidden: noTopo, tooltip: 'Voltar ao Topo do PDF\n[Alt+PgUp]', title: '', ariaLabel: 'Voltar ao Topo do PDF' },
+                bottom: { modo: 'active', disabled: false, hidden: noFim,  tooltip: 'Ir para o Final do PDF\n[Alt+PgDn]', title: '', ariaLabel: 'Ir para o Final do PDF' }
             });
-            btnTop.classList.toggle('is-hidden', noTopo);
-            btnBot.classList.toggle('is-hidden', noFim);
-            btnTop.setAttribute('data-tooltip', 'Voltar ao Topo do PDF\n[Alt+PgUp]');
-            btnBot.setAttribute('data-tooltip', 'Ir para o Final do PDF\n[Alt+PgDn]');
-
             sincronizarPulsoAtivo();
             return;
         }
 
-        const peca = obterPecaAtiva(paginaAtual);
+        const alvo = obterAlvoNavegacao(paginaAtual);
+        const peca = alvo ? alvo.peca : null;
+        const isPrincipal = Boolean(alvo && alvo.isPrincipalOuFavorita);
+        const labelIni = peca
+            ? (typeof PdfEngine.getDisplayLabel === 'function' ? PdfEngine.getDisplayLabel(peca.inicio) : peca.inicio)
+            : '';
+        const labelFim = peca
+            ? (typeof PdfEngine.getDisplayLabel === 'function' ? PdfEngine.getDisplayLabel(peca.fim) : peca.fim)
+            : '';
+
         const cacheKey = peca
-            ? `leitura:${peca.type}:${peca.fabKey || 'none'}:${peca.pulseVariant || 'none'}:${peca.rotulo}:${peca.inicio}-${peca.fim}`
+            ? `leitura:${isPrincipal ? 'pri' : 'gen'}:${peca.type}:${peca.fabKey || 'none'}:${peca.pulseVariant || 'none'}:${peca.rotulo}:${peca.qtdAtos || 1}:${peca.fimEstimado ? 1 : 0}:${peca.inicio}-${peca.fim}:${labelIni}-${labelFim}`
             : 'leitura:fora';
 
         if (!forcar && _ultimoCacheUI === cacheKey) return;
 
         _ultimoCacheUI = cacheKey;
-        _ultimaPecaAtiva = peca || null;
-
-        btnTop.classList.remove('is-hidden');
-        btnBot.classList.remove('is-hidden');
+        // BLINDAGEM DE PULSO: apenas peças principais/Peças Gerais/Favoritos/Tier 4 qualificadas alimentam o pulso
+        _ultimaPecaAtiva = isPrincipal ? peca : null;
 
         if (peca) {
-            const labelIni = typeof PdfEngine.getDisplayLabel === 'function'
-                ? PdfEngine.getDisplayLabel(peca.inicio)
-                : peca.inicio;
-            const labelFim = typeof PdfEngine.getDisplayLabel === 'function'
-                ? PdfEngine.getDisplayLabel(peca.fim)
-                : peca.fim;
+            const infoIni = _formatarTooltipEAriaNavegacao(peca, 'inicio', labelIni, true);
+            const infoFim = _formatarTooltipEAriaNavegacao(peca, 'fim', labelFim, true);
+            const modoVisual = isPrincipal ? 'active' : 'muted-navigable';
 
-            [btnTop, btnBot].forEach(btn => {
-                btn.classList.remove('is-piece-inactive');
-                btn.removeAttribute('aria-disabled');
-                btn.classList.add('is-piece-active');
-                btn.title = '';
+            _aplicarVisualBotoesNavegacao(btnTop, btnBot, {
+                top:    { modo: modoVisual, disabled: false, hidden: false, tooltip: infoIni.tooltip, title: '', ariaLabel: infoIni.ariaLabel },
+                bottom: { modo: modoVisual, disabled: false, hidden: false, tooltip: infoFim.tooltip, title: '', ariaLabel: infoFim.ariaLabel }
             });
-            btnTop.setAttribute('data-tooltip', `Início: ${peca.rotulo} (fl. ${labelIni})\n[Alt+PgUp]`);
-            btnBot.setAttribute('data-tooltip', `Fim: ${peca.rotulo} (fl. ${labelFim})\n[Alt+PgDn]`);
         } else {
-            [btnTop, btnBot].forEach(btn => {
-                btn.classList.remove('is-piece-active');
-                btn.classList.add('is-piece-inactive');
-                btn.setAttribute('aria-disabled', 'true');
-                btn.title = '';
+            _aplicarVisualBotoesNavegacao(btnTop, btnBot, {
+                top:    { modo: 'disabled', disabled: true, hidden: false, tooltip: 'Fora das peças principais\nUse Ctrl+Home para o topo do PDF', title: '', ariaLabel: 'Fora das peças principais' },
+                bottom: { modo: 'disabled', disabled: true, hidden: false, tooltip: 'Fora das peças principais\nUse Ctrl+End para o final do PDF', title: '', ariaLabel: 'Fora das peças principais' }
             });
-            btnTop.setAttribute('data-tooltip', 'Fora das peças principais\nUse Ctrl+Home para o topo do PDF');
-            btnBot.setAttribute('data-tooltip', 'Fora das peças principais\nUse Ctrl+End para o final do PDF');
         }
 
         sincronizarPulsoAtivo();
@@ -4160,14 +4409,14 @@ window.PecaContextManager = (function () {
         const pdfDoc = window.PdfEngine ? PdfEngine.getPdfDoc() : null;
         if (!pdfDoc) return false;
 
-        const peca = obterPecaAtiva(PdfEngine.getCurrentPage());
-        if (peca) {
-            PdfEngine.goToPage(peca.inicio);
+        const alvo = obterAlvoNavegacao(PdfEngine.getCurrentPage());
+        if (alvo?.peca) {
+            PdfEngine.goToPage(alvo.peca.inicio, { align: 'top' });
             return true;
         }
 
         if (isModoLegado()) {
-            PdfEngine.goToPage(1);
+            PdfEngine.goToPage(1, { align: 'top' });
             return true;
         }
         return false;
@@ -4178,17 +4427,84 @@ window.PecaContextManager = (function () {
         const pdfDoc = window.PdfEngine ? PdfEngine.getPdfDoc() : null;
         if (!pdfDoc) return false;
 
-        const peca = obterPecaAtiva(PdfEngine.getCurrentPage());
-        if (peca) {
-            PdfEngine.goToPage(peca.fim);
+        const alvo = obterAlvoNavegacao(PdfEngine.getCurrentPage());
+        if (alvo?.peca) {
+            PdfEngine.goToPage(alvo.peca.fim, { align: 'bottom' });
             return true;
         }
 
         if (isModoLegado()) {
-            PdfEngine.goToPage(pdfDoc.numPages);
+            PdfEngine.goToPage(pdfDoc.numPages, { align: 'bottom' });
             return true;
         }
         return false;
+    }
+
+    function irParaDocumentoAnterior() {
+        if ((document.body.dataset.activeTab || 'leitura') !== 'leitura') return false;
+        const pdfDoc = window.PdfEngine ? PdfEngine.getPdfDoc() : null;
+        if (!pdfDoc) return false;
+
+        if (!_encontrado) {
+            if (typeof exibirToast === 'function') exibirToast('Sumário PJe indisponível para saltar entre documentos.', 'aviso');
+            return false;
+        }
+
+        const fronteiras = _obterFronteirasNavegaveis(pdfDoc.numPages);
+        const pagAtual = PdfEngine.getCurrentPage();
+        const inicioAtual = obterDocumentoSumarioParaPagina(pagAtual)?.inicio ?? pagAtual;
+
+        let pagAnterior = null;
+        for (let i = fronteiras.length - 1; i >= 0; i--) {
+            if (fronteiras[i] < inicioAtual) {
+                pagAnterior = fronteiras[i];
+                break;
+            }
+        }
+
+        if (!pagAnterior) {
+            if (typeof exibirToast === 'function') exibirToast('Você já está no primeiro documento do processo.', 'info');
+            return false;
+        }
+
+        const docDestino = obterDocumentoSumarioParaPagina(pagAnterior);
+        const label = typeof PdfEngine.getDisplayLabel === 'function' ? PdfEngine.getDisplayLabel(pagAnterior) : pagAnterior;
+        const toastTexto = docDestino?.rotulo
+            ? `Doc. anterior: ${docDestino.rotulo} (fl. ${label}).`
+            : `Acessando fl. ${label}.`;
+
+        PdfEngine.goToPage(pagAnterior, { align: 'top', toastTexto });
+        return true;
+    }
+
+    function irParaProximoDocumento() {
+        if ((document.body.dataset.activeTab || 'leitura') !== 'leitura') return false;
+        const pdfDoc = window.PdfEngine ? PdfEngine.getPdfDoc() : null;
+        if (!pdfDoc) return false;
+
+        if (!_encontrado) {
+            if (typeof exibirToast === 'function') exibirToast('Sumário PJe indisponível para saltar entre documentos.', 'aviso');
+            return false;
+        }
+
+        const fronteiras = _obterFronteirasNavegaveis(pdfDoc.numPages);
+        const pagAtual = PdfEngine.getCurrentPage();
+        const inicioAtual = obterDocumentoSumarioParaPagina(pagAtual)?.inicio ?? pagAtual;
+
+        const pagProxima = fronteiras.find(p => p > inicioAtual) || null;
+        if (!pagProxima) {
+            if (typeof exibirToast === 'function') exibirToast('Você já está no último documento do processo.', 'info');
+            return false;
+        }
+
+        const docDestino = obterDocumentoSumarioParaPagina(pagProxima);
+        const label = typeof PdfEngine.getDisplayLabel === 'function' ? PdfEngine.getDisplayLabel(pagProxima) : pagProxima;
+        const toastTexto = docDestino?.rotulo
+            ? `Próximo doc.: ${docDestino.rotulo} (fl. ${label}).`
+            : `Acessando fl. ${label}.`;
+
+        PdfEngine.goToPage(pagProxima, { align: 'top', toastTexto });
+        return true;
     }
 
     function _diagnosticarContexto(pageNum) {
@@ -4213,6 +4529,7 @@ window.PecaContextManager = (function () {
         reset,
         marcarFalhaAnalise,
         precisaReanalisar,
+        isUpgradeDeVersao,
         iniciarTokenAnalise,
         isTokenValido,
         aplicarResultadoSumario,
@@ -4239,12 +4556,17 @@ window.PecaContextManager = (function () {
         obterIntervaloPeca,
         obterContextoEstrelaAtivo,
         obterPecaAtiva,
+        obterDocumentoSumarioParaPagina,
+        obterAlvoNavegacao,
+        obterTituloSugeridoParaFavorito,
         obterSugestaoExtratorParaPagina,
         obterSugestaoClassificacaoParaPagina,
         sincronizarPulsoAtivo,
         atualizarEstadoNavegacao,
         irParaInicioPeca,
         irParaFimPeca,
+        irParaDocumentoAnterior,
+        irParaProximoDocumento,
         _internals: {
             computarIntervalosEfetivos: _computarIntervalosEfetivos,
             resolverIntervaloPorFronteiras: _resolverIntervaloPorFronteiras,
@@ -4533,8 +4855,15 @@ function _analisarSumarioPjeSeNecessario(modo = 'novo', pdfHashOverride = null) 
         return;
     }
 
+    // Upgrade silencioso restrito exclusivamente a retomada de backup antigo (nunca em 'substituicao'/Hot-Swap)
+    const isUpgradeSilencioso = Boolean(
+        isRetomada && PecaContextManager.isUpgradeDeVersao?.(pdfHash, numPages)
+    );
+
     if (!window.PjeParser || typeof PjeParser.analisarSumario !== 'function') {
-        PecaContextManager.marcarFalhaAnalise(numPages);
+        if (!isUpgradeSilencioso) {
+            PecaContextManager.marcarFalhaAnalise(numPages);
+        }
         return;
     }
 
@@ -4543,11 +4872,24 @@ function _analisarSumarioPjeSeNecessario(modo = 'novo', pdfHashOverride = null) 
     }
 
     const token = PecaContextManager.iniciarTokenAnalise();
-    PecaContextManager.atualizarEstadoNavegacao(PdfEngine.getCurrentPage(), true);
+    if (!isUpgradeSilencioso) {
+        PecaContextManager.atualizarEstadoNavegacao(PdfEngine.getCurrentPage(), true);
+    }
 
     const promessaAnalise = PjeParser.analisarSumario(pdfDoc)
         .then(async (resultado) => {
             if (!PecaContextManager.isTokenValido(token, pdfDoc)) return;
+
+            // Upgrade de schema (ex.: backup v5 -> v6): enriquece títulos/tipos SEM tocar em botões FAB limpos
+            if (isUpgradeSilencioso) {
+                if (resultado && resultado.encontrado) {
+                    PecaContextManager.atualizarSumarioSilencioso(resultado, pdfHash);
+                    if (typeof salvarBackupAutomatico === 'function') {
+                        await salvarBackupAutomatico();
+                    }
+                }
+                return;
+            }
 
             const { preenchidos, embargosSemVinculo } = PecaContextManager.aplicarResultadoSumario(resultado, pdfHash);
 
@@ -4575,7 +4917,8 @@ function _analisarSumarioPjeSeNecessario(modo = 'novo', pdfHashOverride = null) 
         })
         .catch(e => {
             console.warn('[Juris Notes ED] Erro não-bloqueante no Parser PJe:', e);
-            if (PecaContextManager.isTokenValido(token, pdfDoc)) {
+            // Em upgrade silencioso, preserva integralmente o sumário v5 carregado em memória
+            if (!isUpgradeSilencioso && PecaContextManager.isTokenValido(token, pdfDoc)) {
                 PecaContextManager.marcarFalhaAnalise(numPages);
             }
         })
@@ -5313,7 +5656,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     document.addEventListener('keydown', (e) => {
-        if (!e.altKey || e.ctrlKey || e.shiftKey || e.metaKey || e.repeat) return;
+        if (!e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
         if (e.key !== 'PageUp' && e.key !== 'PageDown') return;
         if ((document.body.dataset.activeTab || 'leitura') !== 'leitura') return;
         if (!window.PdfEngine?.getPdfDoc?.()) return;
@@ -5321,15 +5664,20 @@ document.addEventListener("DOMContentLoaded", () => {
         const el = document.activeElement;
         if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
 
-        const modalAberto = Array.from(
+        const modalAberto = (window.JurisBackdrop && window.JurisBackdrop.isOpen()) || Array.from(
             document.querySelectorAll('.crop-wizard-popup, .fechavel-por-esc, .text-edit-modal, #classification-popup, [role="dialog"], [role="alertdialog"], .safe-cut-backdrop')
         ).some(m => m.style.display === 'flex' || m.style.display === 'block' || m.classList.contains('is-active'));
         if (modalAberto) return;
 
         e.preventDefault();
         if (!window.PecaContextManager) return;
-        if (e.key === 'PageUp') PecaContextManager.irParaInicioPeca();
-        else PecaContextManager.irParaFimPeca();
+        if (e.shiftKey) {
+            if (e.key === 'PageUp') PecaContextManager.irParaDocumentoAnterior();
+            else PecaContextManager.irParaProximoDocumento();
+        } else {
+            if (e.key === 'PageUp') PecaContextManager.irParaInicioPeca();
+            else PecaContextManager.irParaFimPeca();
+        }
     });
 
     SplashScreenManager.hideInitialLoad();
@@ -5597,18 +5945,28 @@ function checkScrollFabState() {
     btnBot.classList.toggle('is-hidden', !scrollable || atBottom);
 }
 
-function rolarParaTopo() {
+function rolarParaTopo(event = null) {
     if (document.body.dataset.activeTab === 'leitura') {
-        window.PecaContextManager?.irParaInicioPeca();
+        if (event && event.shiftKey) {
+            event.preventDefault();
+            window.PecaContextManager?.irParaDocumentoAnterior();
+        } else {
+            window.PecaContextManager?.irParaInicioPeca();
+        }
         return;
     }
     const hc = getActiveScrollContainer();
     if (hc) hc.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-function rolarParaFinal() {
+function rolarParaFinal(event = null) {
     if (document.body.dataset.activeTab === 'leitura') {
-        window.PecaContextManager?.irParaFimPeca();
+        if (event && event.shiftKey) {
+            event.preventDefault();
+            window.PecaContextManager?.irParaProximoDocumento();
+        } else {
+            window.PecaContextManager?.irParaFimPeca();
+        }
         return;
     }
     const hc = getActiveScrollContainer();
@@ -5810,6 +6168,9 @@ async function retomarProcesso() {
         // Hook de Supressão: Limpa activeTabId residual para abrir sempre na primeira aba
         // da esquerda para a direita (topicos[topicos.length - 1], contrato visual pós-AbaDnD)
         if (window.TopicsManager) {
+            if (typeof TopicsManager.resetVisibilidadeGlobais === 'function') {
+                TopicsManager.resetVisibilidadeGlobais();
+            }
             TopicsManager.setActiveTabId(null);
             if (typeof TopicsManager.suprimirProximaRestauracao === 'function') {
                 TopicsManager.suprimirProximaRestauracao();
@@ -5868,6 +6229,9 @@ async function novoProcesso(event) {
         if (window.RedactionManager) window.RedactionManager.reset();
         if (window.GeneralPinsManager) window.GeneralPinsManager.reset();
         topicos = [];
+        if (window.TopicsManager && typeof TopicsManager.resetVisibilidadeGlobais === 'function') {
+            TopicsManager.resetVisibilidadeGlobais();
+        }
         if (window.AbaAnotacoesIndicator) window.AbaAnotacoesIndicator.reset();
         BackupManager.encerrar();
         if (window.PecaContextManager) window.PecaContextManager.reset();
@@ -6617,6 +6981,7 @@ document.addEventListener('keydown', function (e) {
             if (modal.id === 'modal-notas-ocultas' && window.TopicsManager) { TopicsManager.fecharModalNotasOcultas(); fechouModal = true; }
             if (modal.id === 'modal-predivisao' && window.TopicsManager) { TopicsManager.fecharModalPreDivisao(); fechouModal = true; }
             if (modal.id === 'modal-transitar-volumes' && window.TopicsManager) { TopicsManager.fecharModalTransitarVolumes(); fechouModal = true; }
+            if (modal.id === 'modal-excluir-volume' && window.TopicsManager) { TopicsManager.fecharModalExcluirVolume(); fechouModal = true; }
             if (modal.id === 'modal-redirecionar-nos-tese' && window.ThesisGuard) { ThesisGuard.desfazerOperacao(); fechouModal = true; }
         }
     });
@@ -6658,12 +7023,64 @@ function abrirModalGerenciarAbas() {
     const container = document.getElementById('lista-abas-gerenciador');
     container.innerHTML = '';
 
-    if(topicos.length === 0) {
+    // Atualiza barra condicional de reversão da última exclusão de volume
+    const barraReversao = document.getElementById('barra-reversao-exclusao-volume');
+    const textoReversao = document.getElementById('texto-reversao-exclusao-volume');
+    const infoReversao = window.TopicsManager?.obterInfoReversaoExclusaoVolume?.() || null;
+    if (barraReversao) {
+        barraReversao.hidden = !infoReversao;
+        if (infoReversao && textoReversao) {
+            textoReversao.textContent = `Volume "${infoReversao.nomeExcluido}" excluído recentemente.`;
+        }
+    }
+
+    if (topicos.length === 0) {
         container.innerHTML = '<p class="popup-label" style="text-align:center;">Nenhuma aba criada.</p>';
     } else {
         let htmlAcumulado = '';
         topicos.forEach((t, index) => {
             const nomeSeguro = TopicsManager.escaparHTML(t.nome);
+            const statusVol = window.TopicsManager?.obterStatusExclusaoVolume?.(t.id) || null;
+
+            let badgeVolumeHtml = '';
+            let btnExcluirHtml = '';
+
+            if (statusVol && statusVol.ehFamiliaVolumes) {
+                const romanoVol = TopicsManager.toRoman(statusVol.numeroVolume);
+                const pillMod = statusVol.podeExcluirVolume ? ' aba-manager-volume-pill--last' : '';
+                const pillTexto = statusVol.podeExcluirVolume
+                    ? `Vol. ${romanoVol} · Último`
+                    : `Vol. ${romanoVol}`;
+                badgeVolumeHtml = `<span class="aba-manager-volume-pill${pillMod}">${pillTexto}</span>`;
+            }
+
+            if (statusVol && statusVol.bloqueado) {
+                const motivoSeguro = TopicsManager.escaparHTML(statusVol.motivoBloqueio);
+                btnExcluirHtml = `
+                    <button class="ann-action-btn ann-action-delete is-locked-volume"
+                            aria-disabled="true"
+                            title="${motivoSeguro}"
+                            onclick="solicitarExclusaoAba(this, '${t.id}')">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                        </svg>
+                    </button>`;
+            } else {
+                const titleExcluir = (statusVol && statusVol.podeExcluirVolume)
+                    ? 'Excluir último volume (permite resgatar grupos de ideias e diretrizes)'
+                    : 'Excluir Aba';
+                btnExcluirHtml = `
+                    <button class="ann-action-btn ann-action-delete"
+                            title="${titleExcluir}"
+                            onclick="solicitarExclusaoAba(this, '${t.id}')">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <polyline points="3 6 5 6 21 6"></polyline>
+                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                        </svg>
+                    </button>`;
+            }
+
             htmlAcumulado += `
                 <div class="aba-manager-item" draggable="true" 
                      data-index="${index}"
@@ -6675,15 +7092,15 @@ function abrirModalGerenciarAbas() {
                      ondragend="AbaDnD.end(event)"
                      style="cursor: grab; transition: opacity 0.2s;">
                     <span class="aba-manager-nome" title="${nomeSeguro}">
-                        <span style="color:#ccc; margin-right:6px; font-size:1.1rem; vertical-align: middle;">⋮⋮</span> ${nomeSeguro}
+                        <span style="color:#ccc; margin-right:2px; font-size:1.1rem; flex-shrink:0;">⋮⋮</span>
+                        <span class="aba-manager-nome-text">${nomeSeguro}</span>
+                        ${badgeVolumeHtml}
                     </span>
                     <div class="aba-manager-actions">
                         <button class="ann-action-btn" title="Editar Nome" onclick="renomearAba('${t.id}')">
                             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                         </button>
-                        <button class="ann-action-btn ann-action-delete" title="Excluir Aba" onclick="solicitarExclusaoAba(this, '${t.id}')">
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                        </button>
+                        ${btnExcluirHtml}
                     </div>
                 </div>`;
         });
@@ -6697,6 +7114,8 @@ function abrirModalGerenciarAbas() {
             id: 'gerenciar-abas',
             backdropEl: '#abas-modal-backdrop',
             modalEl: modalAbas,
+            initialFocus: 'modal',
+            returnFocusEl: document.querySelector('.sidebar-logo-container') || undefined,
             onClose: (ctx) => fecharModalGerenciarAbas(ctx)
         });
     } else {
@@ -6708,8 +7127,11 @@ function abrirModalGerenciarAbas() {
 function fecharModalGerenciarAbas(ctx = {}) {
     const modalAbas = document.getElementById('modal-gerenciar-abas');
     if (modalAbas) modalAbas.style.display = 'none';
+    const restoreFocus = (ctx && !(ctx instanceof Event) && ctx.restoreFocus !== undefined)
+        ? ctx.restoreFocus
+        : !ctx?.force;
     if (window.JurisBackdrop) {
-        window.JurisBackdrop.close('gerenciar-abas', { restoreFocus: !ctx?.force });
+        window.JurisBackdrop.close('gerenciar-abas', { restoreFocus });
     } else {
         const bk = document.getElementById('abas-modal-backdrop');
         if (bk) bk.style.display = 'none';
@@ -6737,30 +7159,61 @@ async function renomearAba(id) {
 }
 
 function solicitarExclusaoAba(btnEl, id) {
+    const topicoAlvo = topicos.find(t => t.id === id);
+    if (!topicoAlvo) return;
+
+    const statusVol = (typeof window.TopicsManager?.obterStatusExclusaoVolume === 'function')
+        ? window.TopicsManager.obterStatusExclusaoVolume(id)
+        : null;
+
+    // Fail-closed: se TopicsManager não respondeu e há indícios de volume, aborta em segurança
+    const temIndicioVolume = Boolean(
+        topicoAlvo.volumeData ||
+        (Array.isArray(topicoAlvo.anotacoes) && topicoAlvo.anotacoes.some(a => a && typeof a.tipo === 'string' && a.tipo.startsWith('checkpoint')))
+    );
+    if (!statusVol && temIndicioVolume) {
+        exibirToast('Não foi possível verificar a cadeia de volumes. Recarregue a página antes de excluir esta aba.', 'erro');
+        return;
+    }
+
+    // Bloqueio LIFO: volumes iniciais ou intermediários não podem ser excluídos
+    if (statusVol && statusVol.bloqueado) {
+        exibirToast(statusVol.motivoBloqueio, 'aviso');
+        return;
+    }
+
+    // Último volume da série: aciona modal de reversão/resgate
+    if (statusVol && statusVol.podeExcluirVolume) {
+        window.TopicsManager.abrirModalExcluirVolume(id);
+        return;
+    }
+
+    // Tópico simples (fora de série de volumes): mantém confirmação em 2 cliques
     if (btnEl.dataset.confirming === "true") {
         if (window.TopicsManager && TopicsManager.getActiveTabId() === id) {
             if (window.TimeTrackerManager && typeof window.TimeTrackerManager.tratarExclusaoAba === 'function') {
                 window.TimeTrackerManager.tratarExclusaoAba();
             }
         }
-        
-        const topicoExcluido = topicos.find(t => t.id === id);
-        if (topicoExcluido) {
-            const ancestralHerdado = topicoExcluido.volumeData?.anteriorId || null;
-            topicos.forEach(t => {
-                if (t.volumeData && t.volumeData.anteriorId === id) {
-                    t.volumeData.anteriorId = ancestralHerdado;
-                }
-            });
-        }
-        topicos = topicos.filter(t => t.id !== id);
+
+        // Proteção defensiva mantida: religa eventual anteriorId legado antes de remover
+        const ancestralHerdado = topicoAlvo.volumeData?.anteriorId || null;
+        topicos.forEach(t => {
+            if (t.volumeData && t.volumeData.anteriorId === id) {
+                t.volumeData.anteriorId = ancestralHerdado;
+            }
+        });
+
+        const idxRemover = topicos.findIndex(t => t.id === id);
+        if (idxRemover !== -1) topicos.splice(idxRemover, 1);
+
         if (window.PdfDrawingManager && typeof PdfDrawingManager.removerTopico === 'function') {
             PdfDrawingManager.removerTopico(id);
         }
         renderizarTopicos();
         salvarBackupAutomatico();
         if (window.sincronizarHighlightsGerais) window.sincronizarHighlightsGerais();
-        abrirModalGerenciarAbas(); 
+        abrirModalGerenciarAbas();
         exibirToast('Aba excluída.', 'sucesso');
     } else {
         btnEl.dataset.confirming = "true";
@@ -6768,7 +7221,7 @@ function solicitarExclusaoAba(btnEl, id) {
         btnEl.innerHTML = "<span style='font-size:0.75rem; font-weight:bold;'>Confirma?</span>";
         btnEl.style.color = "#c62828";
         btnEl.style.backgroundColor = "#ffebee";
-        
+
         setTimeout(() => {
             if (document.body.contains(btnEl)) {
                 btnEl.dataset.confirming = "false";
@@ -7608,7 +8061,29 @@ window.TaskManager = (function() {
         }
     }
 
-    return { abrirModal, fecharModal, adicionarTarefa, toggleConcluido, atualizarBadge, abrirSeletorTemas, getTarefasState, setTarefasState, sinalizarTarefasPendentes };
+    function reatribuirTopico(origemId, destinoId, destinoCor) {
+        const container = document.getElementById('native-obs-list');
+        if (!container || !origemId || !destinoId) return 0;
+
+        let atualizadas = 0;
+        container.querySelectorAll('.topic-circle-indicator').forEach(ind => {
+            if (ind.dataset.topicId !== origemId) return;
+            ind.dataset.topicId = destinoId;
+            if (destinoCor) {
+                ind.style.backgroundColor = destinoCor;
+                ind.style.border = '2px solid transparent';
+                ind.style.boxShadow = `0 0 6px ${destinoCor}40`;
+            }
+            atualizadas++;
+        });
+        return atualizadas;
+    }
+
+    return {
+        abrirModal, fecharModal, adicionarTarefa, toggleConcluido, atualizarBadge,
+        abrirSeletorTemas, getTarefasState, setTarefasState, sinalizarTarefasPendentes,
+        reatribuirTopico
+    };
 })();
 
 /* ================================================
